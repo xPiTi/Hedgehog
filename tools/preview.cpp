@@ -102,6 +102,21 @@ int main(int argc, char** argv) {
         q.draw(); save(dir, "31_over");
       }
     }
+    for (int done : {2, 5, 8, 12})
+      for (int at = done < 12 ? done : 3; at <= (done < 12 ? done : 9); at += 3) {  // season borders, closed and open
+        Save s;
+        snprintf(s.name, sizeof s.name, "Bramble");
+        for (int i = 0; i < done; i++) s.stars[i] = 3;
+        Game q;
+        q.begin(1, s);
+        q.update(dt, none); q.update(dt, jump);
+        for (int i = 0; i < 90; i++) q.update(dt, none);
+        Input left;
+        left.left = true;
+        for (int i = done + 1; i > at + (done < 12); i--) { q.update(dt, left); q.update(dt, none); }
+        for (int i = 0; i < 300; i++) q.update(dt, none);
+        q.draw(); snprintf(name, sizeof name, "8%c_border_%02d", done < 12 ? 'a' : 'b', at); save(dir, name);
+      }
     // Both endings, frame by frame: the free run trips, the chase gets caught
     for (int m : {-1, 5, 11}) {
       Game q;

@@ -359,24 +359,54 @@ void Game::drawMap() {
   float hogW = nodeX(mapPos_);
   float cam = clampf(hogW - 105, 0, worldW - W);
   const int done = cleared();
-  // Chapters beyond the current one are washed out until reached.
-  auto region = [&](float w) { return clampf((w - nodeX(0.5f)) / (kNodeGap * kPerChapter), 0, kChapters - 0.01f); };
-  auto fog = [&](float w) {
-    float edge = nodeX((done / kPerChapter + 1) * kPerChapter + 0.5f);
-    return clampf((w - edge) / 24, 0, 1) * 0.62f;
+  // Seasons meet along a ragged line. Land that is not open yet lies pale under drifting mist.
+  auto border = [](int k, float y) {  // where season k begins
+    return nodeX(k * kPerChapter + 0.5f) + fsin(y * 0.085f + k * 2) * 9 + fsin(y * 0.23f + k) * 4 + fsin(y * 0.61f) * 1.5f;
   };
+  auto seasonAt = [&](float w, float y) {
+    int k = 0;
+    while (k < kChapters - 1 && w > border(k + 1, y)) k++;
+    return k;
+  };
+  const int reached = done / kPerChapter;
   const Col kFog = 0x9AA0B4;
+  Col field[kChapters], deep[kChapters];
+  for (int k = 0; k < kChapters; k++) {
+    float f = k > reached ? 0.5f : 0;
+    field[k] = mix(ps[k].grass, kFog, f);
+    deep[k] = mix(mix(ps[k].grass, ps[k].grassDark, 0.55f), kFog, f);
+  }
   for (int x = 0; x < W; x++) {
-    float w = x + cam, r = region(w);
-    int k = (int)r;
-    float t = k < kChapters - 1 ? clampf((r - k - 0.9f) * 10, 0, 1) : 0;
-    const Palette &a = ps[k], &b = ps[k < 3 ? k + 1 : 3];
-    float f = fog(w);
-    Col field = mix(mix(a.grass, b.grass, t), kFog, f), deep = mix(mix(a.grassDark, b.grassDark, t), kFog, f);
-    float band = 34 + fsin(w * 0.03f) * 5, low = 94 + fsin(w * 0.04f + 2) * 4;
-    column(x, 0, (int)band, mix(field, deep, 0.55f));
-    column(x, (int)band, (int)low, field);
-    column(x, (int)low, H, mix(field, deep, 0.55f));
+    float w = x + cam;
+    int band = (int)(34 + fsin(w * 0.03f) * 5), low = (int)(94 + fsin(w * 0.04f + 2) * 4);
+    int k = 0;
+    while (k < kChapters - 1 && w > nodeX((k + 1) * kPerChapter + 0.5f)) k++;
+    column(x, 0, band, deep[k]);
+    column(x, band, low, field[k]);
+    column(x, low, H, deep[k]);
+    for (int n = 1; n < kChapters; n++) {
+      if (fabsf(w - nodeX(n * kPerChapter + 0.5f)) > 17) continue;
+      for (int y = 20; y < 108; y++) {  // the ragged part, with a soft rim
+        const Col* c = y < band || y >= low ? deep : field;
+        float d = w - border(n, y);
+        pixel(x, y, mix(c[n - 1], c[n], d < -1.5f ? 0 : d < 0 ? 0.35f : d < 1.5f ? 0.7f : 1));
+      }
+    }
+  }
+  // Snow, grass and petals do not stop at the line: patches spill over, smaller with distance
+  for (int n = 1; n < kChapters; n++) {
+    float mid = nodeX(n * kPerChapter + 0.5f) - cam;
+    if (mid < -70 || mid > W + 70) continue;
+    for (int i = 0; i < 26; i++) {
+      float y = 24 + hash01(i, 71 + n) * 82, far = hash01(i, 75 + n);
+      int side = i & 1 ? 1 : -1;
+      float d = 7 + far * far * 44, r = 6.2f - far * 4.6f;
+      float w = border(n, y) + side * d, x = w - cam;
+      bool dark = y < 34 + fsin(w * 0.03f) * 5 || y > 94 + fsin(w * 0.04f + 2) * 4;
+      Col c = (dark ? deep : field)[side < 0 ? n : n - 1];
+      ellipse(x, y, r, r * 0.5f, 0, c);
+      if (r > 3) ellipse(x + r * 0.7f, y + r * 0.3f, r * 0.6f, r * 0.32f, 0, c);
+    }
   }
   // Woods above and below the path
   for (int row = 0; row < 2; row++) {
@@ -385,8 +415,9 @@ void Game::drawMap() {
       float w = i * 21 + hash01(i, 61 + row) * 12, x = w - cam, h = hash01(i, 63 + row);
       float y = row ? 101 + h * 5 : 31 + h * 11;
       if (row ? y - 16 < pathY(w) + 8 : y > pathY(w) - 12) continue;
-      const Palette& p = ps[(int)region(w)];
-      float f = fog(w);
+      int k = seasonAt(w + (hash01(i, 67 + row) - 0.5f) * 44, y);  // a few trees stand on the wrong side
+      const Palette& p = ps[k];
+      float f = seasonAt(w, y) > reached ? 0.5f : 0;
       Col a = mix(p.leafA, kFog, f), b = mix(p.leafB, kFog, f), c = mix(p.leafC, kFog, f);
       ellipse(x, y + 1, 6, 1.6f, 0, kInk, 0.2f);
       if (h < 0.4f) {
@@ -399,6 +430,17 @@ void Game::drawMap() {
         circle(x - 1, y - 11, 4.7f, a);
         circle(x - 2.4f, y - 12.6f, 1.6f, c);
       }
+    }
+  }
+  if (reached + 1 < kChapters) {  // mist: thick along the edge, a few loose banks beyond
+    for (int i = 0; i < 22; i++) {
+      bool edge = i < 12;
+      float y = edge ? 22 + i * 7.6f : 26 + hash01(i, 81) * 76;
+      float w = border(reached + 1, y) + (edge ? 6 + hash01(i, 82) * 12 : 34 + (i - 12) * 24) + fsin(time_ * 0.5f + i * 1.9f) * 5;
+      float x = w - cam, q = 8 + hash01(i, 83) * 5;
+      if (x < -40 || x > W + 40) continue;
+      for (int j = -1; j <= 1; j++)  // soft blobs side by side make a low, wide bank
+        glow(x + j * q * 1.1f, y + (j ? 2 : 0), q * (j ? 1.3f : 1.7f), 0xF2F5FF, edge ? 0.5f : 0.38f);
     }
   }
   // Path: bright where walked, faint ahead
@@ -477,7 +519,7 @@ void Game::drawMap() {
   // Header: chapter and embers
   int chapter = node_ > 0 ? (node_ - 1) / kPerChapter : 0;
   if (chapter >= kChapters) chapter = kChapters - 1;
-  rect(0, 0, W, 20, kInk, 0.72f);
+  rect(0, 0, W, 20, 0x3A2E3C);
   prose(6, 3, node_ ? kChapterList[chapter].name : "Mossy Hollow", -1, kCream, 2);
   for (int i = 0; i < 4; i++) {
     float x = W - 62 + i * 16.0f;
