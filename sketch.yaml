@@ -1,0 +1,13 @@
+# Pinned, self-contained build: does not touch globally installed cores/libraries.
+profiles:
+  cardputer:
+    fqbn: esp32:esp32:m5stack_cardputer
+    platforms:
+      - platform: esp32:esp32 (3.3.12)
+        platform_index_url: https://espressif.github.io/arduino-esp32/package_esp32_index.json
+    libraries:
+      - M5Cardputer (1.1.1)
+      - M5Unified (0.3.1)
+      - M5GFX (0.3.1)
+
+default_profile: cardputer

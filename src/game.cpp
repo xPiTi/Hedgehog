@@ -1,0 +1,801 @@
+#include "game.h"
+
+#include <stdio.h>
+#include <string.h>
+
+#include "art.h"
+
+using namespace gfx;
+
+namespace {
+
+constexpr float kStep = 1.0f / 60;
+constexpr float kGravity = 900, kJump = 310;
+constexpr float kSeasonLength = 2600;  // px
+constexpr float kHogHalf = 7, kStandH = 19, kBallH = 13;
+constexpr float kIvyBottom = Game::kGround - 17, kOwlY = Game::kGround - 25;
+constexpr Col kInk = 0x1E1420, kCream = 0xFFF4DC, kGold = 0xFFD24A;
+
+Palette pal;     // colours for the current frame
+int seasonNow;   // 0..3, whichever dominates
+
+uint32_t hash(int n) {
+  uint32_t h = (uint32_t)n * 2654435761u;
+  h ^= h >> 15;
+  h *= 2246822519u;
+  return h ^ h >> 13;
+}
+float hash01(int n, int salt) { return (hash(n * 7 + salt) & 1023) / 1023.0f; }
+
+struct HitBox { float half, h; };
+HitBox hitBox(Kind k) {
+  switch (k) {
+    case Kind::Stump: return {7, 11};
+    case Kind::Rock: return {9, 9};
+    case Kind::Thistle: return {6, 15};
+    default: return {0, 0};
+  }
+}
+bool wantsJump(Kind k) {
+  return k == Kind::Stump || k == Kind::Rock || k == Kind::Thistle || k == Kind::Puddle || k == Kind::Toadstool;
+}
+bool wantsRoll(Kind k) { return k == Kind::Ivy || k == Kind::Owl || k == Kind::Leaves; }
+
+}  // namespace
+
+float Game::rnd() {
+  rng_ ^= rng_ << 13;
+  rng_ ^= rng_ >> 17;
+  rng_ ^= rng_ << 5;
+  return (rng_ >> 8) / 16777216.0f;
+}
+
+void Game::begin(uint32_t seed, int best) {
+  rng_ = seed ? seed : 1;
+  best_ = best;
+  mode_ = Mode::Title;
+  modeTime_ = 0;
+}
+
+void Game::start() {
+  mode_ = Mode::Play;
+  modeTime_ = runDist_ = score_ = 0;
+  newBest_ = false;
+  bumps_ = 0;
+  speed_ = 78;
+  nextSpawn_ = 60;
+  lastKind_ = Kind::None;
+  y_ = kGround;
+  vy_ = 0;
+  grounded_ = true;
+  rolling_ = false;
+  rollTime_ = rollCool_ = jumpBuf_ = coyote_ = squash_ = shake_ = 0;
+  safe_ = 0;
+  carry_ = 0;
+  for (auto& t : things_) t.kind = Kind::None;
+  for (auto& p : pops_) p.life = 0;
+  comboPop_ = nullptr;
+}
+
+// ---------------------------------------------------------------- rules
+
+Thing* Game::add(Kind k, float x, float y, int variant) {
+  for (auto& t : things_)
+    if (t.kind == Kind::None) {
+      t = Thing{};
+      t.kind = k;
+      t.x = x;
+      t.y = y;
+      t.variant = (uint8_t)variant;
+      return &t;
+    }
+  return nullptr;
+}
+
+void Game::foodLine(float x, float y, int n) {
+  int type = (seasonNow == 0 ? (irnd(2) ? art::Acorn : art::Mushroom) : seasonNow == 1 ? art::Blueberry
+              : seasonNow == 2 ? art::Strawberry : art::Apple);
+  for (int i = 0; i < n; i++) add(Kind::Food, x + i * 17, y, type);
+}
+
+void Game::foodArc(float x, float top, int n) {
+  int type = seasonNow == 1 ? art::Blueberry : seasonNow == 2 ? art::Strawberry : art::Apple;
+  for (int i = 0; i < n; i++) {
+    float u = i - (n - 1) * 0.5f;
+    add(Kind::Food, x + u * 18, top + u * u * 7, type);
+  }
+}
+
+void Game::spawn() {
+  static const Kind menu[] = {Kind::Stump, Kind::Rock, Kind::Ivy, Kind::Thistle, Kind::Puddle,
+                              Kind::Leaves, Kind::Toadstool, Kind::Owl};
+  // New hazards join gradually.
+  int unlocked = 3 + (int)(runDist_ / 450);
+  if (unlocked > 8) unlocked = 8;
+  Kind k;
+  do k = menu[irnd(unlocked)];
+  while (k == lastKind_);
+  lastKind_ = k;
+
+  const float x = 268;
+  switch (k) {
+    case Kind::Ivy:
+      add(k, x, kIvyBottom);
+      if (irnd(2)) foodLine(x - 17, kGround - 9, 3);
+      break;
+    case Kind::Owl:
+      // Flies faster than the ground scrolls; start further out so it arrives on cue.
+      add(k, kHogX + (x - kHogX) * (speed_ + 25) / speed_, kOwlY);
+      break;
+    case Kind::Leaves:
+      add(k, x, kGround);
+      break;
+    case Kind::Toadstool:
+      add(k, x, kGround);
+      if (irnd(3) == 0) add(Kind::Golden, x + speed_ * 0.45f, 28);
+      else foodArc(x + speed_ * 0.45f, 30, 3);
+      break;
+    default:
+      add(k, x, kGround);
+      if (irnd(5) < 3) foodArc(x, kGround - 56, 3);
+  }
+  float hard = clampf(runDist_ / 9000, 0, 1);
+  float gap = speed_ * rnd(1.25f - 0.2f * hard, 2.1f - 0.6f * hard) + 30;
+  if (k == Kind::Toadstool) gap += speed_ * 0.5f;
+  if (gap > 150 && irnd(3)) foodLine(x + gap * 0.5f - 10, kGround - 9, 2 + irnd(2));
+  nextSpawn_ = gap;
+}
+
+void Game::emit(Bit b, float x, float y, float vx, float vy, float life, int variant) {
+  Particle* p = &bits_[0];
+  for (auto& q : bits_) {
+    if (q.bit == Bit::None) { p = &q; break; }
+    if (q.life < p->life) p = &q;
+  }
+  p->bit = b;
+  p->variant = (uint8_t)variant;
+  p->x = x;
+  p->y = y;
+  p->vx = vx;
+  p->vy = vy;
+  p->life = life;
+  p->spin = rnd() * 6;
+}
+
+Popup* Game::popup(float x, float y, const char* s) {
+  Popup* p = &pops_[0];
+  for (auto& q : pops_)
+    if (q.life < p->life) p = &q;
+  snprintf(p->text, sizeof p->text, "%s", s);
+  p->x = x;
+  p->y = y;
+  p->life = 0.8f;
+  return p;
+}
+
+void Game::award(int points) {
+  points *= carry_ > 1 ? carry_ : 1;
+  score_ += points;
+  // Quick pickups add up in a single popup instead of piling on top of each other.
+  if (comboPop_ && comboPop_->life > 0.15f) combo_ += points;
+  else {
+    combo_ = points;
+    comboPop_ = nullptr;
+  }
+  char s[12];
+  snprintf(s, sizeof s, "+%d", combo_);
+  if (!comboPop_) comboPop_ = popup(kHogX + 4, y_ - 50 < 22 ? 22 : y_ - 50, s);
+  else {
+    snprintf(comboPop_->text, sizeof comboPop_->text, "%s", s);
+    comboPop_->life = 0.8f;
+  }
+}
+
+void Game::hurt(Kind by) {
+  bumps_++;
+  shake_ = 0.35f;
+  if (by == Kind::Puddle)
+    for (int i = 0; i < 12; i++) emit(Bit::Splash, kHogX + rnd(-8, 8), kGround, rnd(-60, 60), rnd(-150, -60), 0.6f);
+  else
+    for (int i = 0; i < 8; i++) emit(Bit::Spark, kHogX + 10, y_ - 10, rnd(-90, 90), rnd(-90, 60), 0.35f);
+
+  if (carry_ > 0) {
+    // The spines take the hit: everything carried goes flying.
+    for (int i = 0; i < carry_; i++)
+      emit(Bit::Food, kHogX - 4, y_ - 16, rnd(-70, 70), rnd(-190, -110), 1.6f, carried_[i]);
+    carry_ = 0;
+    safe_ = 1.7f;
+    for (auto& p : pops_) p.life = 0;
+    comboPop_ = nullptr;
+    popup(kHogX - 14, y_ - 44, "OUCH!");
+    return;
+  }
+  mode_ = Mode::Over;
+  modeTime_ = 0;
+  rolling_ = false;
+  y_ = kGround;
+  if (score() > best_) {
+    best_ = score();
+    newBest_ = true;
+  }
+}
+
+void Game::collide() {
+  float h = rolling_ ? kBallH : kStandH;
+  for (auto& t : things_) {
+    if (t.kind == Kind::None || t.used) continue;
+    float dx = t.x - kHogX, ax = fabsf(dx);
+    if (ax > 40) continue;
+    switch (t.kind) {
+      case Kind::Food:
+      case Kind::Golden: {
+        float dy = t.y - (y_ - 10);
+        if (dx * dx + dy * dy > 15 * 15) break;
+        bool gold = t.kind == Kind::Golden;
+        for (int i = 0; i < 6; i++) emit(Bit::Spark, t.x, t.y, rnd(-60, 60), rnd(-60, 60), 0.3f);
+        if (gold) {
+          while (carry_ < kMaxCarry) carried_[carry_++] = art::GoldenApple;
+          award(20);
+        } else {
+          if (carry_ < kMaxCarry) {
+            carried_[carry_++] = t.variant;
+          } else {  // full: the freshest find replaces the oldest
+            memmove(carried_, carried_ + 1, kMaxCarry - 1);
+            carried_[kMaxCarry - 1] = t.variant;
+          }
+          award(10);
+        }
+        t.kind = Kind::None;
+        break;
+      }
+      case Kind::Leaves:
+        if (rolling_ && ax < 14 && y_ > kGround - 10) {
+          for (int i = 0; i < 20; i++)
+            emit(Bit::Leaf, t.x + rnd(-12, 12), kGround - rnd(0, 9), rnd(-30, 110), rnd(-150, -40), 1.3f, irnd(3));
+          t.kind = Kind::None;
+          award(25);
+        }
+        break;
+      case Kind::Toadstool:
+        if (vy_ > 0 && ax < 17 && y_ > kGround - 17 && y_ < kGround - 3) {
+          vy_ = -390;
+          grounded_ = false;
+          coyote_ = 0;
+          squash_ = -0.25f;
+          t.t = 0.35f;
+          t.used = true;
+          award(15);
+        }
+        break;
+      default: {
+        if (safe_ > 0) break;
+        bool hit;
+        if (t.kind == Kind::Puddle) hit = grounded_ && ax < 14;
+        else if (t.kind == Kind::Ivy) hit = ax < 8 + kHogHalf && y_ - h < kIvyBottom;
+        else if (t.kind == Kind::Owl) hit = ax < 8 + kHogHalf && y_ - h < t.y + 8 && y_ > t.y - 6;
+        else {
+          HitBox b = hitBox(t.kind);
+          hit = ax < b.half + kHogHalf && y_ > kGround - b.h;
+        }
+        if (hit) {
+          t.used = true;
+          hurt(t.kind);
+          if (mode_ != Mode::Play) return;
+        }
+      }
+    }
+  }
+}
+
+void Game::step(float dt, const Input& in) {
+  bool jumpHit = in.jump && !prev_.jump, rollHit = in.roll && !prev_.roll;
+
+  jumpBuf_ = jumpHit ? 0.12f : jumpBuf_ - dt;
+  coyote_ = grounded_ ? 0.08f : coyote_ - dt;
+  if (jumpBuf_ > 0 && coyote_ > 0) {
+    vy_ = -kJump;
+    grounded_ = rolling_ = false;
+    jumpBuf_ = coyote_ = 0;
+    squash_ = -0.22f;
+    for (int i = 0; i < 4; i++) emit(Bit::Dust, kHogX - 6, kGround, rnd(-50, 0), rnd(-30, -5), 0.4f);
+  }
+
+  if (!grounded_) {
+    if (rollHit) {  // dive
+      rolling_ = true;
+      rollTime_ = 0;
+      if (vy_ < 260) vy_ = 260;
+    }
+    float g = kGravity;
+    if (vy_ < 0 && !in.jump && vy_ > -kJump) g *= 2.2f;  // short hop on early release
+    vy_ += g * dt;
+    y_ += vy_ * dt;
+    if (y_ >= kGround) {
+      y_ = kGround;
+      squash_ = 0.28f;
+      grounded_ = true;
+      vy_ = 0;
+      for (int i = 0; i < 5; i++) emit(Bit::Dust, kHogX + rnd(-8, 8), kGround, rnd(-50, 30), rnd(-30, -5), 0.4f);
+    }
+  } else {
+    rollCool_ -= dt;
+    if (!rolling_ && rollCool_ <= 0 && in.roll && rollTime_ == 0) {
+      rolling_ = true;
+      for (int i = 0; i < 4; i++) emit(Bit::Dust, kHogX - 6, kGround, rnd(-60, -10), rnd(-30, -5), 0.4f);
+    }
+  }
+  if (!in.roll && !rolling_) rollTime_ = 0;
+  if (rolling_) {
+    rollTime_ += dt;
+    bool done = rollTime_ > 0.4f && (!in.roll || rollTime_ > 1.3f);
+    // Never uncurl directly beneath something.
+    for (auto& t : things_)
+      if ((t.kind == Kind::Ivy || t.kind == Kind::Owl) && fabsf(t.x - kHogX) < 24) done = false;
+    if (done && grounded_) {
+      rolling_ = false;
+      rollCool_ = 0.18f;
+      squash_ = -0.15f;
+    }
+    if (grounded_ && irnd(5) == 0) emit(Bit::Dust, kHogX - 8, kGround, rnd(-40, -10), rnd(-25, -5), 0.35f);
+  }
+
+  collide();
+}
+
+void Game::update(float frame, const Input& in) {
+  // Fixed step keeps the feel identical whatever the frame rate.
+  static float acc = 0;
+  acc += frame > 0.1f ? 0.1f : frame;
+  while (acc >= kStep) {
+    acc -= kStep;
+    const float dt = kStep;
+    bool jumpHit = in.jump && !prev_.jump, rollHit = in.roll && !prev_.roll;
+    if (in.pause && !prev_.pause && mode_ == Mode::Play) paused_ = !paused_;
+    else if (paused_ && (jumpHit || rollHit)) paused_ = false;
+    if (paused_) {
+      time_ += dt;
+      prev_ = in;
+      continue;
+    }
+    time_ += dt;
+    modeTime_ += dt;
+
+    if (mode_ == Mode::Title && jumpHit) {
+      start();
+    } else if (mode_ == Mode::Over && jumpHit && modeTime_ > 0.7f) {
+      start();
+    } else if (mode_ == Mode::Play) {
+      step(dt, in);
+    }
+
+    float want = mode_ == Mode::Over ? 0 : mode_ == Mode::Title ? 45 : clampf(78 + runDist_ * 0.0055f, 78, 155);
+    speed_ += (want - speed_) * (mode_ == Mode::Over ? 0.12f : 0.05f);
+    float dx = speed_ * dt;
+    dist_ += dx;
+    // Keep numbers small; the period is a whole number of years.
+    if (dist_ > kSeasonLength * 40) dist_ -= kSeasonLength * 40;
+    if (mode_ == Mode::Play) {
+      runDist_ += dx;
+      score_ += dx * 0.1f;
+      nextSpawn_ -= dx;
+      if (nextSpawn_ <= 0) spawn();
+    }
+    for (auto& t : things_) {
+      if (t.kind == Kind::None) continue;
+      t.x -= t.kind == Kind::Owl && mode_ == Mode::Play ? dx + 25 * dt : dx;
+      if (t.t > 0) t.t -= dt;
+      if (t.x < -30) t.kind = Kind::None;
+    }
+    gait_ += dt * (4 + speed_ * 0.11f);
+    if (gait_ > 200 * PI_F) gait_ -= 200 * PI_F;
+    spin_ += dt * speed_ * 0.12f;
+    if (spin_ > 2 * PI_F) spin_ -= 2 * PI_F;
+    squash_ *= 0.86f;
+    if (safe_ > 0) safe_ -= dt;
+    if (shake_ > 0) shake_ -= dt;
+    ambient(dt);
+    moveParticles(dt);
+    prev_ = in;
+  }
+}
+
+void Game::ambient(float dt) {
+  ambientTimer_ -= dt;
+  if (ambientTimer_ > 0) return;
+  switch (seasonNow) {
+    case 0:
+      ambientTimer_ = 0.32f;
+      emit(Bit::Leaf, rnd(20, 330), -4, rnd(-25, -5), rnd(18, 30), 6, irnd(3));
+      break;
+    case 1:
+      ambientTimer_ = 0.1f;
+      emit(Bit::Snow, rnd(0, 330), -3, rnd(-20, 0), rnd(20, 42), 6, irnd(3));
+      break;
+    case 2:
+      ambientTimer_ = 0.25f;
+      emit(Bit::Leaf, rnd(20, 330), -4, rnd(-35, -10), rnd(14, 26), 7, 3);
+      break;
+    default:
+      ambientTimer_ = 0.5f;
+      emit(Bit::Leaf, rnd(120, 300), rnd(50, 95), rnd(-14, 4), rnd(-6, 2), 4, 4);
+  }
+}
+
+void Game::moveParticles(float dt) {
+  for (auto& p : bits_) {
+    if (p.bit == Bit::None) continue;
+    p.life -= dt;
+    p.spin += dt * 3;
+    float scroll = p.bit == Bit::Spark ? 0 : speed_ * (p.bit == Bit::Snow ? 0.5f : 0.85f);
+    p.x += (p.vx - scroll) * dt;
+    p.y += p.vy * dt;
+    if (p.bit == Bit::Splash || p.bit == Bit::Food) p.vy += 420 * dt;
+    if (p.bit == Bit::Leaf) {
+      if (p.vy < 24 && p.variant < 4) p.vy += 200 * dt;
+      p.vx *= 0.99f;
+      p.x += fsin(p.spin) * 14 * dt;
+    }
+    if (p.bit == Bit::Food && p.y > kGround - 3 && p.vy > 0) {
+      p.y = kGround - 3;
+      p.vy *= -0.55f;
+    }
+    if (p.life <= 0 || p.x < -10 || p.y > kGround + 12) p.bit = Bit::None;
+  }
+  for (auto& p : pops_)
+    if (p.life > 0) {
+      p.life -= dt;
+      if (p.y > 20) p.y -= 12 * dt;
+    }
+}
+
+// ---------------------------------------------------------------- scenery
+
+void Game::updatePalette() {
+  float s = dist_ / kSeasonLength;
+  int i = (int)s;
+  float t = clampf((s - i - 0.84f) / 0.16f, 0, 1);
+  pal = seasonPalette((float)(i & 3) + (t < 1 ? t : 0.999f));
+  seasonNow = (t > 0.5f ? i + 1 : i) & 3;
+}
+
+void Game::drawSky() {
+  vgrad(0, 104, pal.skyTop, pal.skyLow);
+  rect(0, 104, W, 8, pal.skyLow);
+  if (pal.night > 0.05f)
+    for (int i = 0; i < 34; i++) {
+      float tw = 0.55f + 0.45f * fsin(time_ * 2 + i * 1.9f);
+      int x = (int)(hash(i) % W), y = (int)(hash(i + 99) % 62);
+      pixel(x, y, 0xFFFFFF, pal.night * tw);
+      if (i % 7 == 0) {
+        pixel(x - 1, y, 0xCFE0FF, pal.night * tw * 0.5f);
+        pixel(x + 1, y, 0xCFE0FF, pal.night * tw * 0.5f);
+        pixel(x, y - 1, 0xCFE0FF, pal.night * tw * 0.5f);
+        pixel(x, y + 1, 0xCFE0FF, pal.night * tw * 0.5f);
+      }
+    }
+  // Low sun in autumn, high in summer; becomes a crescent moon at night.
+  const float sx = 172, sy = seasonNow == 0 ? 58 : 38;
+  static float sunY = 58;
+  sunY += (sy - sunY) * 0.02f;
+  if (pal.night < 0.5f) glow(sx, sunY, 48, pal.sun, 0.55f);
+  circle(sx, sunY, 12, pal.sun);
+  if (pal.night > 0.05f) circle(sx + 5, sunY - 3, 10.5f, mix(pal.skyTop, pal.skyLow, (sunY - 3) / 104), pal.night);
+  if (pal.night >= 0.5f) glow(sx, sunY, 48, pal.sun, 0.4f);  // over the cut-out, so no hard disc shows
+  // Clouds
+  Col cloud = mix(pal.skyLow, 0xFFFFFF, 0.55f * (1 - pal.night) + 0.08f);
+  for (int i = 0; i < 4; i++) {
+    float span = 320, x = fmodf(i * 87.0f + 900 - fmodf(dist_ * 0.06f + time_ * 2, span) , span) - 40;
+    float y = 24 + (float)(hash(i + 5) % 30), k = 0.8f + (hash(i + 8) % 5) * 0.12f;
+    float a = 0.75f - pal.night * 0.45f;
+    ellipse(x, y + 3 * k, 22 * k, 4 * k, 0, cloud, a);
+    circle(x - 7 * k, y, 6 * k, cloud, a);
+    circle(x + 4 * k, y - 2 * k, 8 * k, cloud, a);
+  }
+}
+
+void Game::drawHills() {
+  // Two bands of rolling hills, the farther one fading into the sky.
+  float o1 = dist_ * 0.08f, o2 = dist_ * 0.2f;
+  Col far2 = mix(pal.far, pal.skyLow, 0.35f), ridge = mix(pal.mid, pal.leafC, 0.35f);
+  for (int x = 0; x < W; x++) {
+    float a = x + o1, b = x + o2;
+    float h1 = 70 + fsin(a * 0.021f) * 9 + fsin(a * 0.047f + 1) * 5;
+    float h2 = 87 + fsin(b * 0.026f + 2) * 7 + fsin(b * 0.061f) * 3;
+    int y1 = (int)h1, y2 = (int)h2;
+    pixel(x, y1, pal.far, 1 - (h1 - y1));
+    int split = y1 + 9;
+    if (split > y2) split = y2;
+    if (split > y1 + 1) rect(x, y1 + 1, 1, split - y1 - 1, pal.far);
+    if (y2 > split) rect(x, split, 1, y2 - split, mix(pal.far, far2, (float)(y2 - split) / 20));
+    pixel(x, y2, ridge, 1 - (h2 - y2));
+    rect(x, y2 + 1, 1, 2, ridge);
+    rect(x, y2 + 3, 1, 111 - y2 - 3, pal.mid);
+  }
+  // Tiny firs on the middle hills
+  int first = (int)floorf(o2 / 13);
+  Col fir = mix(pal.mid, pal.leafB, 0.45f), cap = mix(fir, 0xFFFFFF, 0.6f);
+  for (int i = first; i < first + 21; i++) {
+    if (hash01(i, 3) < 0.35f) continue;
+    float b = i * 13 + hash01(i, 1) * 8, x = b - o2;
+    float y = 89 + fsin(b * 0.026f + 2) * 7 + fsin(b * 0.061f) * 3, h = 9 + hash01(i, 2) * 6;
+    tri(x, y - h, x - 3.6f, y, x + 3.6f, y, fir);
+    if (pal.snow > 0.05f) tri(x, y - h, x - 1.6f, y - h * 0.5f, x + 1.6f, y - h * 0.5f, cap, pal.snow);
+  }
+}
+
+void Game::drawForest() {
+  float o = dist_ * 0.45f;
+  const float pitch = 47;
+  int first = (int)floorf(o / pitch) - 1;
+  Col barkLit = mix(pal.trunk, pal.leafC, 0.25f);
+  for (int i = first; i < first + 8; i++) {
+    float x = i * pitch + hash01(i, 11) * 22 - o, k = 0.8f + hash01(i, 12) * 0.35f;
+    float sway = fsin(time_ * 1.1f + i) * 0.8f;
+    if (hash01(i, 13) < 0.4f) {  // fir
+      float h = 58 * k;
+      line(x, 112, x, 100, 2.2f, 2, pal.trunk);
+      for (int j = 0; j < 3; j++) {
+        float ty = 104 - j * h * 0.25f, w = (17 - j * 4) * k, th = h * 0.42f;
+        tri(x + sway * (j + 1) * 0.4f, ty - th, x - w, ty, x + w, ty, mix(pal.leafB, pal.mid, 0.12f));
+        tri(x + sway * (j + 1) * 0.4f, ty - th, x - w, ty, x - w * 0.15f, ty, pal.leafA);
+        if (pal.snow > 0.05f)
+          tri(x + sway * (j + 1) * 0.4f, ty - th, x - w * 0.5f, ty - th * 0.45f, x + w * 0.5f, ty - th * 0.45f, 0xF2F8FF, pal.snow);
+      }
+    } else {  // broadleaf
+      float cy = 68 - 8 * (k - 0.8f) / 0.35f, r = 15 * k;
+      line(x, 113, x, cy, 3.6f * k, 2.2f * k, pal.trunk);
+      line(x - 1, 112, x - 1, cy, 1.2f * k, 0.8f * k, barkLit);
+      line(x, cy + 18, x + 9 * k, cy + 6, 1.5f, 1, pal.trunk);
+      x += sway;
+      circle(x + 9 * k, cy + 4, r * 0.8f, pal.leafB);
+      circle(x - 9 * k, cy + 5, r * 0.78f, pal.leafB);
+      circle(x, cy - 4, r, pal.leafB);
+      circle(x - 2, cy - 5, r * 0.82f, pal.leafA);
+      circle(x - 10 * k, cy + 3, r * 0.55f, pal.leafA);
+      circle(x + 7 * k, cy + 2, r * 0.5f, pal.leafA);
+      circle(x - 5 * k, cy - 9 * k, r * 0.38f, pal.leafC);
+      circle(x - 12 * k, cy, r * 0.22f, pal.leafC);
+      circle(x + 5 * k, cy - 2, r * 0.2f, pal.leafC);
+    }
+  }
+  // Hedge row hides the tree feet
+  float ob = dist_ * 0.65f;
+  first = (int)floorf(ob / 15) - 1;
+  Col lit = mix(pal.bush, pal.leafC, 0.3f), deep = mix(pal.bush, pal.trunk, 0.3f);
+  for (int i = first; i < first + 19; i++) {
+    float x = i * 15 + hash01(i, 21) * 8 - ob, r = 7 + hash01(i, 22) * 5;
+    circle(x, 110, r + 1, deep);
+    circle(x - 1.5f, 109, r - 1.5f, pal.bush);
+    circle(x - 3, 106, r * 0.35f, lit);
+  }
+}
+
+void Game::drawGround() {
+  int g = (int)kGround;
+  rect(0, g, W, H - g, pal.dirt);
+  rect(0, H - 6, W, 6, pal.dirtDark);
+  // Pebbles and roots
+  int first = (int)floorf(dist_ / 19);
+  for (int i = first; i < first + 15; i++) {
+    float x = i * 19 + hash01(i, 31) * 14 - dist_, y = g + 11 + hash01(i, 32) * 10;
+    ellipse(x, y, 2 + hash01(i, 33) * 2, 1.4f, 0, pal.dirtDark);
+    pixel((int)x, (int)y - 1, mix(pal.dirt, 0xFFFFFF, 0.25f));
+  }
+  // Turf with a scalloped lower edge
+  rect(0, g, W, 5, pal.grass);
+  first = (int)floorf(dist_ / 9);
+  for (int i = first; i < first + 29; i++) {
+    float x = i * 9 - dist_;
+    circle(x, g + 5.5f, 4.4f, pal.grassDark);
+    circle(x, g + 4, 4.4f, pal.grass);
+  }
+  rect(0, g, W, 1, mix(pal.grass, 0xFFFFFF, 0.45f));
+  // Tufts and flowers
+  first = (int)floorf(dist_ / 12);
+  for (int i = first; i < first + 22; i++) {
+    float x = i * 12 + hash01(i, 41) * 9 - dist_, q = hash01(i, 42);
+    if (q < 0.6f) {
+      Col c = q < 0.3f ? pal.grass : pal.grassDark;
+      line(x, g + 1, x - 2, g - 3, 0.7f, 0.2f, c);
+      line(x + 1, g + 1, x + 1, g - 5, 0.7f, 0.2f, c);
+      line(x + 2, g + 1, x + 4, g - 3, 0.7f, 0.2f, c);
+    } else if (q > 0.86f && pal.snow < 0.5f) {
+      line(x, g + 1, x, g - 5, 0.5f, 0.4f, pal.grassDark);
+      circle(x, g - 6, 1.9f, q > 0.93f ? 0xFFFFFF : pal.leafC, 1 - pal.snow);
+      circle(x, g - 6, 0.7f, 0xFFC93C, 1 - pal.snow);
+    }
+  }
+}
+
+void Game::drawForeground() {
+  // Out-of-focus blades sweep past at the very bottom for depth.
+  float o = dist_ * 1.5f;
+  int first = (int)floorf(o / 70) - 1;
+  Col c = mix(pal.grassDark, kInk, 0.45f);
+  for (int i = first; i < first + 6; i++) {
+    float x = i * 70 + hash01(i, 51) * 50 - o;
+    for (int j = -2; j <= 2; j++)
+      line(x + j * 4, H + 2, x + j * 7.5f, H - 13 + (j < 0 ? -j : j) * 3.0f, 2.2f, 0.4f, c);
+  }
+}
+
+void Game::drawThing(const Thing& t) {
+  switch (t.kind) {
+    case Kind::Stump: art::stump(t.x, kGround, pal); break;
+    case Kind::Rock: art::rock(t.x, kGround, pal); break;
+    case Kind::Thistle: art::thistle(t.x, kGround, pal, time_); break;
+    case Kind::Puddle: art::puddle(t.x, kGround, pal, time_); break;
+    case Kind::Ivy: art::ivy(t.x, kIvyBottom, pal, time_); break;
+    case Kind::Leaves: art::leafPile(t.x, kGround, pal); break;
+    case Kind::Toadstool: art::toadstool(t.x, kGround, t.t > 0 ? fsin(t.t * 18) * t.t * 2.8f : 0); break;
+    case Kind::Owl: {
+      float dive = clampf((t.x - 110) * 0.3f, 0, 60);  // glides in from above
+      art::owl(t.x, t.y - dive + fsin(time_ * 5) * 1.2f, time_);
+      break;
+    }
+    case Kind::Food:
+    case Kind::Golden: {
+      float y = t.y + fsin(time_ * 4 + t.x * 0.04f) * 1.5f;
+      bool gold = t.kind == Kind::Golden;
+      glow(t.x, y, gold ? 15 : 10, gold ? kGold : 0xFFFFFF, gold ? 0.8f : 0.4f);
+      art::food(gold ? (int)art::GoldenApple : t.variant, t.x, y, gold ? 6.0f : 4.8f);
+      break;
+    }
+    default: break;
+  }
+}
+
+void Game::drawParticles(bool front) {
+  for (auto& p : bits_) {
+    if (p.bit == Bit::None) continue;
+    bool f = p.bit != Bit::Leaf && p.bit != Bit::Snow;
+    if (f != front) continue;
+    float a = clampf(p.life * 3, 0, 1);
+    switch (p.bit) {
+      case Bit::Leaf: {
+        if (p.variant == 4) {  // drifting pollen
+          glow(p.x, p.y, 4, 0xFFF6A0, a * 0.7f);
+          pixel((int)p.x, (int)p.y, 0xFFFFE0, a);
+          break;
+        }
+        Col c = p.variant == 0 ? pal.leafA : p.variant == 1 ? pal.leafB : pal.leafC;
+        if (p.variant == 3) c = 0xFFC4DA;
+        ellipse(p.x, p.y, 2.8f, 0.7f + fabsf(fsin(p.spin * 1.3f)) * 1.1f, p.spin, c, a);
+        break;
+      }
+      case Bit::Snow: circle(p.x, p.y, 0.6f + p.variant * 0.45f, 0xFFFFFF, 0.9f * a); break;
+      case Bit::Dust: circle(p.x, p.y, 3.2f - p.life * 4, mix(pal.grass, 0xFFFFFF, 0.5f), a * 0.55f); break;
+      case Bit::Splash: circle(p.x, p.y, 1.4f, 0xBCE6FF, a); break;
+      case Bit::Food: art::food(p.variant, p.x, p.y, 3.6f); break;
+      case Bit::Spark: circle(p.x, p.y, 1 + p.life * 3, 0xFFF3B0, a); break;
+      default: break;
+    }
+  }
+}
+
+void Game::drawHog() {
+  if (mode_ == Mode::Over) {
+    art::sleepingHog(kHogX, kGround, 1.1f, time_);
+    for (int i = 0; i < 3; i++) {
+      float t = fmodf(time_ * 0.5f + i * 0.33f, 1);
+      text((int)(kHogX + 14 + t * 14 + fsin(t * 7) * 3), (int)(kGround - 18 - t * 26), "Z", 0xFFFFFF, t > 0.45f ? 2 : 1, 1 - t);
+    }
+    return;
+  }
+  float lift = (kGround - y_) / 60;
+  ellipse(kHogX, kGround + 2, 13 * (1 - lift * 0.5f), 2.2f, 0, mix(pal.grassDark, kInk, 0.4f), 0.6f - lift * 0.35f);
+  if (safe_ > 0 && fmodf(safe_, 0.16f) > 0.09f) return;  // blinking while safe
+  if (rolling_) {
+    art::ball(kHogX, y_, 1, spin_, carried_, carry_);
+    return;
+  }
+  art::HogPose p;
+  p.gait = gait_;
+  p.squash = squash_;
+  p.airborne = !grounded_;
+  p.tilt = grounded_ ? 0 : clampf(vy_ * 0.0011f, -0.32f, 0.3f);
+  p.blink = fmodf(time_, 3.1f) < 0.12f;
+  art::hog(kHogX, y_, 1, p, carried_, carry_);
+}
+
+// ---------------------------------------------------------------- screens
+
+void Game::drawHud() {
+  char s[16];
+  snprintf(s, sizeof s, "%d", score());
+  textShadow(5, 4, s, kCream, kInk, 2);
+  // Pantry: one slot per item carried; more items multiply points.
+  for (int i = 0; i < kMaxCarry; i++) {
+    float x = W - 9 - (kMaxCarry - 1 - i) * 14.0f;
+    circle(x, 10, 6, kInk, 0.42f);
+    if (i < carry_) art::food(carried_[i], x, 10.5f, 4.6f);
+  }
+  if (carry_ > 1) {
+    snprintf(s, sizeof s, "X%d", carry_);
+    textShadow(W - 72 - textWidth(s, 2) - 6, 4, s, kGold, kInk, 2);
+  }
+  for (auto& p : pops_)
+    if (p.life > 0) {
+      int x = (int)p.x - textWidth(p.text, 2) / 2;
+      textShadow(x < 2 ? 2 : x, (int)p.y, p.text, p.text[0] == '+' ? kGold : 0xFF8A70, kInk, 2);
+    }
+  // Coaching for the first stretch of each run
+  if (runDist_ < 1500) {
+    const Thing* next = nullptr;
+    for (auto& t : things_)
+      if ((wantsJump(t.kind) || wantsRoll(t.kind)) && t.x > kHogX - 8 && t.x < 215 && (!next || t.x < next->x)) next = &t;
+    if (next) textCenter(W / 2, 119, wantsJump(next->kind) ? "SPACE: JUMP" : "HOLD _: ROLL", kCream, kInk, 2);
+  }
+  if (paused_) {
+    rect(0, 0, W, H, kInk, 0.5f);
+    textCenter(W / 2, 40, "PAUSED", kCream, kInk, 4);
+    textCenter(W / 2, 80, "SPACE TO GO ON", kGold, kInk, 2);
+  }
+}
+
+void Game::drawTitle() {
+  const char* name = "HEDGEHOG";
+  int x = (W - textWidth(name, 4)) / 2, y = 22;
+  // Quills bristling from the lettering
+  for (int i = 0; i < 27; i++) {
+    float u = i / 26.0f * 2 - 1, bx = W / 2 + u * 90;
+    float len = 11 - u * u * 4 + fsin(time_ * 3 + i * 0.8f) * 1.3f;
+    line(bx, y + 6, bx + u * 7, y - len, 3.4f, 0.4f, 0x35211C);
+    line(bx, y + 4, bx + u * 6, y - len + 3, 1.3f, 0.3f, 0xC9976A);
+  }
+  for (int dy = -2; dy <= 3; dy++)
+    for (int dx = -2; dx <= 2; dx++)
+      if (dx == -2 || dx == 2 || dy == -2 || dy == 3) text(x + dx, y + dy, name, 0x35211C, 4);
+  textGrad(x, y, name, 0xFFF3CF, 0xF2A24A, 4);
+
+  if (fmodf(time_, 1.2f) < 0.85f) textCenter(W / 2 + 22, 72, "PRESS SPACE", 0xFFFFFF, kInk, 2);
+  char s[24];
+  switch ((int)(time_ / 2.6f) % (best_ > 0 ? 4 : 3)) {
+    case 0: snprintf(s, sizeof s, "SPACE OR ^: JUMP"); break;
+    case 1: snprintf(s, sizeof s, "HOLD _: ROLL UP"); break;
+    case 2: snprintf(s, sizeof s, "CARRY FOOD = SAFE"); break;
+    default: snprintf(s, sizeof s, "BEST %d", best_);
+  }
+  textCenter(W / 2, 119, s, kCream, kInk, 2);
+}
+
+void Game::drawOver() {
+  float t = clampf(modeTime_ * 3, 0, 1);
+  t = 1 - (1 - t) * (1 - t);
+  int x = 88, y = (int)(-90 + t * 104);
+  roundRect(x - 2, y - 2, 146, 88, 9, kInk, 0.85f);
+  roundRect(x, y, 142, 84, 7, 0xFFF1D2);
+  roundRect(x, y, 142, 24, 7, 0xE27A30);
+  rect(x, y + 14, 142, 10, 0xE27A30);
+  textCenter(x + 71, y + 5, "NAP TIME!", 0xFFFFFF, 0x7E3414, 2);
+  char s[20];
+  snprintf(s, sizeof s, "%d", score());
+  int w = textWidth(s, 4) > 134 ? 2 : 4;
+  textGrad(x + 71 - textWidth(s, w) / 2, y + 30, s, 0x8A4A2A, 0x4A2418, w);
+  if (newBest_) {
+    if (fmodf(time_, 0.6f) < 0.42f) textCenter(x + 71, y + 65, "NEW BEST!", kGold, 0x7E3414, 2);
+  } else {
+    snprintf(s, sizeof s, "BEST %d", best_);
+    text(x + 71 - textWidth(s, 2) / 2, y + 65, s, 0x9A6B4C, 2);
+  }
+  if (modeTime_ > 0.7f) textCenter(W / 2, 119, "SPACE: RUN AGAIN", kCream, kInk, 2);
+}
+
+void Game::draw() {
+  updatePalette();
+  drawSky();
+  drawHills();
+  drawForest();
+  drawParticles(false);
+  drawGround();
+  for (auto& t : things_)
+    if (t.kind != Kind::None && t.kind != Kind::Food && t.kind != Kind::Golden) drawThing(t);
+  for (auto& t : things_)
+    if (t.kind == Kind::Food || t.kind == Kind::Golden) drawThing(t);
+  drawHog();
+  drawParticles(true);
+  drawForeground();
+  if (mode_ == Mode::Title) drawTitle();
+  else if (mode_ == Mode::Play) drawHud();
+  else drawOver();
+}
