@@ -152,6 +152,30 @@ void ball(float x, float y, float k, float spin, const uint8_t* carried, int car
   }
 }
 
+void sleepingHog(float x, float y, float k, float time) {
+  float br = 1 + fsin(time * 2) * 0.03f;
+  for (int i = 0; i < 17; i++) {
+    float a = PI_F * 0.94f + i * (PI_F * 1.12f / 16);
+    line(x + fcos(a) * 9 * k, y - 6 * k + fsin(a) * 6 * k, x + fcos(a) * 14.5f * k * br,
+         y - 6 * k + fsin(a) * 11.5f * k * br, 2.3f * k, 0.3f * k, kSpineDark);
+  }
+  ellipse(x, y - 6.5f * k, 11.5f * k, 7.5f * k * br, 0, kSpineDark);
+  ellipse(x - k, y - 7.3f * k, 10 * k, 6 * k * br, 0, kSpineMid);
+  for (int r = 0; r < 2; r++)
+    for (int i = 0; i < 7 - r * 2; i++) {
+      float a = 3.35f + i * (r ? 0.62f : 0.45f), q = r ? 4.5f : 8;
+      float u = x + (fcos(a) * q - 1) * k, v = y + (-6.5f + fsin(a) * q * 0.62f) * k;
+      line(u, v, u + fcos(a) * 1.6f * k, v + fsin(a) * 2 * k, 0.75f * k, 0.2f * k, kSpineTip);
+    }
+  ellipse(x + 7 * k, y - 4 * k, 5.4f * k, 3.8f * k, 0.15f, kFace);
+  line(x + 8 * k, y - 3.6f * k, x + 12.5f * k, y - 2.4f * k, 2.6f * k, 1.3f * k, kFace);
+  circle(x + 13.4f * k, y - 2.7f * k, 1.6f * k, kInk);
+  line(x + 7.4f * k, y - 5 * k, x + 10 * k, y - 4.6f * k, 0.5f * k, 0.5f * k, kInk);
+  circle(x + 6.6f * k, y - 2.8f * k, 1.4f * k, 0xF08C7C, 0.6f);
+  circle(x + 3 * k, y - 8 * k, 2.4f * k, 0x8A5A40);
+  circle(x + 3.3f * k, y - 7.7f * k, 1.4f * k, 0xE9A08C);
+}
+
 void food(int type, float x, float y, float r) {
   switch (type) {
     case Acorn:
@@ -353,7 +377,7 @@ void star(float x, float y, float r, Col c) {
   }
 }
 
-void gloom(float x, float y, float time, bool eyesOnly) {
+void gloom(float x, float y, float time, bool eyesOnly, bool content) {
   if (!eyesOnly) {
     for (int i = 0; i < 9; i++) {
       float a = i * 0.7f + time * (i & 1 ? 0.9f : -0.7f);
@@ -366,11 +390,54 @@ void gloom(float x, float y, float time, bool eyesOnly) {
   bool blink = fsin(time * 1.3f) > 0.98f;
   for (int i = 0; i < 2; i++) {
     float ex = x + 1 + i * 9.0f;
-    if (blink) line(ex - 2, y - 20, ex + 2, y - 20, 0.6f, 0.6f, 0xE8E0FF);
+    if (content) {  // eyes shut in a smile
+      line(ex - 2.6f, y - 19, ex, y - 21.4f, 0.8f, 0.8f, 0xF2ECFF);
+      line(ex, y - 21.4f, ex + 2.6f, y - 19, 0.8f, 0.8f, 0xF2ECFF);
+    } else if (blink) line(ex - 2, y - 20, ex + 2, y - 20, 0.6f, 0.6f, 0xE8E0FF);
     else {
       ellipse(ex, y - 20, 2.9f, 4, 0, 0xF2ECFF);
       circle(ex + 1.1f, y - 19.4f, 1.6f, 0x17102C);
     }
+  }
+}
+
+static const float kBough[4][2] = {{-38, -50}, {-19, -78}, {19, -78}, {38, -50}};
+
+void oakBranch(float x, float y, int i, float& bx, float& by) {
+  bx = x + kBough[i][0];
+  by = y + kBough[i][1] + 3;
+}
+
+void oak(float x, float y, const float lit[4], float time) {
+  float all = (lit[0] + lit[1] + lit[2] + lit[3]) / 4;
+  Col edge = mix(0x120E1C, 0x33211C, all), bark = mix(0x2C2838, 0x7A5238, all), light = mix(0x3C384C, 0xB07C50, all);
+  for (int s = -1; s <= 1; s += 2) {
+    line(x + s * 5, y - 6, x + s * 21, y + 2, 6, 1.5f, edge);
+    line(x, y - 32, x + s * 36, y - 52, 6, 3, edge);
+    line(x, y - 36, x + s * 18, y - 74, 6, 3, edge);
+  }
+  line(x, y, x, y - 50, 13, 8.5f, edge);
+  for (int s = -1; s <= 1; s += 2) {
+    line(x + s * 5, y - 6, x + s * 19, y + 1, 4.4f, 0.8f, bark);
+    line(x, y - 32, x + s * 35, y - 52, 4.4f, 2, bark);
+  }
+  line(x, y, x, y - 50, 11.4f, 7, bark);
+  for (int i = 0; i < 4; i++) line(x - 7 + i * 4.2f, y - 2 - i % 2 * 5, x - 4.6f + i * 2.8f, y - 28 - i % 2 * 9, 0.8f, 0.4f, i ? edge : light);
+  ellipse(x + 2, y - 21, 4.4f, 6, 0, edge);  // a hollow, warm once somebody is home
+  ellipse(x + 2, y - 20, 3, 4.4f, 0, mix(0x08060E, 0xFFC860, all));
+  // One bough for each season
+  static const float puff[5][3] = {{0, 0, 17}, {-13, 6, 11}, {13, 6, 11}, {-7, -10, 11}, {8, -9, 11}};
+  auto bough = [&](float cx, float cy, Col a, Col b, Col c) {
+    for (auto& p : puff) circle(cx + p[0], cy + p[1], p[2] + 1.4f, mix(b, 0x0C0A18, 0.6f));
+    for (auto& p : puff) circle(cx + p[0], cy + p[1], p[2], b);
+    for (auto& p : puff) circle(cx + p[0] - 1.6f, cy + p[1] - 2, p[2] * 0.72f, a);
+    for (int i = 0; i < 6; i++) circle(cx - 15 + (i * 11) % 29, cy - 11 + (i * 7) % 19, 1.7f, c);
+  };
+  const Col ga = 0x2A3048, gb = 0x1E2338, gc = 0x363E5A;
+  for (int i = -1; i < 4; i++) {
+    float w = i < 0 ? all : lit[i], sway = fsin(time * 0.9f + i * 1.7f) * 1.2f;
+    const Palette& p = kSeasons[i < 0 ? 3 : i];
+    bough(x + sway + (i < 0 ? 0 : kBough[i][0]), y + (i < 0 ? -58 : kBough[i][1]), mix(ga, p.leafA, w), mix(gb, p.leafB, w), mix(gc, p.leafC, w));
   }
 }
 

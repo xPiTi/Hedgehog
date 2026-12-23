@@ -12,6 +12,8 @@ extern int seasonNow;  // 0..3, whichever dominates
 constexpr gfx::Col kInk = 0x1E1420, kCream = 0xFFF4DC, kGold = 0xFFD24A, kPaper = 0xFFF1D2, kOrange = 0xE27A30,
                    kBrown = 0x5A3222;
 
+void expandName(const char* text, char* out, unsigned size, const char* name);
+
 inline uint32_t hash(int n) {
   uint32_t h = (uint32_t)n * 2654435761u;
   h ^= h >> 15;

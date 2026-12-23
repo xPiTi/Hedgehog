@@ -114,6 +114,14 @@ void Synth::play(Sfx s) {
       note(Soft, 330, 110, 190, 0.45f, 1500);
       note(Soft, 210, 80, 260, 0.45f, 1690);
       break;
+    case Sfx::Nap: {
+      static const int down[] = {7, 4, 2, 0};
+      for (int i = 0; i < 4; i++) {
+        float f = pitch(69 + down[i]);
+        note(Soft, f, f * 0.985f, i == 3 ? 600 : 260, 0.32f, i * 210);
+      }
+      break;
+    }
     default: break;
   }
 }

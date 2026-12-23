@@ -52,3 +52,7 @@ extern const char* const kIntro;
 extern const char* const kDefaultName;
 extern const Chapter kChapterList[kChapters];
 extern const Mission kMissionList[kMissions];
+
+constexpr int kEndingLines = 6;
+extern const char* const kOakName;
+extern const char* const kEnding[kEndingLines];

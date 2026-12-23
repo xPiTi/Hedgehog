@@ -68,6 +68,19 @@ const Mission kMissionList[kMissions] = {
      "... so cold when the light went out ... do not leave me ...",
      "... you stopped. You are not afraid?\n"
      "It was never a monster. It was only lonely, and scared of the dark.\n"
-     "The Lantern Oak shines again. And under it, every night, two friends nap side by side.\n"
-     "Thank you, {name}. THE END"},
+     "Now carry the embers to the Lantern Oak, {name}. And leave room for one more."},
+};
+
+// The last stop on the map opens after every mission and plays the ending.
+const char* const kOakName = "Lantern Oak";
+
+// One caption per moment of the ending. Up to about 21 letters: they do not wrap,
+// and longer ones shrink.
+const char* const kEnding[kEndingLines] = {
+    "Home at last, {name}!",   // walking up to the tree
+    "One for each season.",    // the embers fly into the branches
+    "The Lantern Oak woke!",   // the tree lights up
+    "Something followed...",   // the Gloom comes closer
+    "Room for one more.",      // sharing an apple
+    "Nobody sleeps alone.",    // asleep under the tree
 };

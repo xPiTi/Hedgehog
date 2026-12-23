@@ -8,8 +8,12 @@ using namespace gfx;
 using namespace scene;
 
 static constexpr float kNodeGap = 62, kNodeX0 = 42;
+static constexpr int kOak = kMissions + 1;  // the stop after the last mission
 static float nodeX(float i) { return kNodeX0 + i * kNodeGap; }
-static float pathY(float w) { return 66 + fsin(w * 0.021f) * 13 + fsin(w * 0.047f + 1) * 5; }
+static float pathY(float w) {
+  float y = 66 + fsin(w * 0.021f) * 13 + fsin(w * 0.047f + 1) * 5;
+  return y + (87 - y) * clampf((w - nodeX(kMissions) - 12) / 50, 0, 1);  // down to the roots of the Oak
+}
 
 // ---------------------------------------------------------------- progress
 
@@ -62,19 +66,22 @@ void Game::checkGoal() {
 
 // ---------------------------------------------------------------- story
 
-void Game::tell(const char* speaker, const char* text, Mode next) {
-  speaker_ = speaker;
-  // Expand {name}
-  size_t o = 0;
-  for (const char* p = text; *p && o + 1 < sizeof story_;) {
+void scene::expandName(const char* text, char* out, unsigned size, const char* name) {
+  unsigned o = 0;
+  for (const char* p = text; *p && o + 1 < size;) {
     if (!strncmp(p, "{name}", 6)) {
-      for (const char* n = save_.name; *n && o + 1 < sizeof story_; n++) story_[o++] = *n;
+      for (const char* n = name; *n && o + 1 < size; n++) out[o++] = *n;
       p += 6;
     } else {
-      story_[o++] = *p++;
+      out[o++] = *p++;
     }
   }
-  story_[o] = 0;
+  out[o] = 0;
+}
+
+void Game::tell(const char* speaker, const char* text, Mode next) {
+  speaker_ = speaker;
+  expandName(text, story_, sizeof story_, save_.name);
   page_ = story_;
   pageTime_ = 0;
   storyNext_ = next;
@@ -200,6 +207,7 @@ bool Game::volumeKey(char k) {
 
 int Game::tune() const {
   if (paused_ || mode_ == Mode::Over || mode_ == Mode::Won) return -1;
+  if (mode_ == Mode::Ending) return endingTune();
   return seasonNow;
 }
 
@@ -301,17 +309,16 @@ void Game::enterMap() {
   mission_ = -1;
   int n = cleared();
   if (node_ < 0) {  // first visit: stand at the next open mission
-    node_ = n < kMissions ? n + 1 : kMissions;
+    node_ = n + 1;
     mapPos_ = (float)node_;
   } else if (advance_) {
-    node_ = node_ < kMissions ? node_ + 1 : node_;
+    node_ = node_ < kOak ? node_ + 1 : node_;
   }
   advance_ = false;
 }
 
 void Game::stepMap(float dt, int dir, bool confirm) {
-  int open = cleared() + 1;  // node 0 is the burrow (free run)
-  if (open > kMissions) open = kMissions;
+  int open = cleared() + 1;  // node 0 is the burrow (free run), kOak the ending
   float d = node_ - mapPos_;
   float s = dt * 3.2f;
   bool moving = fabsf(d) > 0.01f;
@@ -327,6 +334,10 @@ void Game::stepMap(float dt, int dir, bool confirm) {
   if (nope_ > 0) nope_ -= dt;
   if (confirm && !moving) {
     sfx(Sfx::Click);
+    if (node_ == kOak) {
+      go(Mode::Ending);
+      return;
+    }
     mission_ = node_ - 1;
     if (mission_ < 0) {
       go(Mode::Play);
@@ -344,7 +355,7 @@ void Game::drawMap() {
     for (int i = 0; i < 4; i++) ps[i] = seasonPalette((float)kChapterList[i].season);
     ready = true;
   }
-  const float worldW = nodeX(kMissions) + 105;
+  const float worldW = nodeX(kMissions) + 122;
   float hogW = nodeX(mapPos_);
   float cam = clampf(hogW - 105, 0, worldW - W);
   const int done = cleared();
@@ -392,7 +403,7 @@ void Game::drawMap() {
   }
   // Path: bright where walked, faint ahead
   float walked = nodeX(done < kMissions ? done + 1 : kMissions + 1);
-  for (float w = nodeX(0) + 10; w < nodeX(kMissions) + 50; w += 8.9f) {
+  for (float w = nodeX(0) + 10; w < nodeX(kMissions) + 58; w += 8.9f) {
     float x = w - cam;
     if (x < -4 || x > W + 4) continue;
     bool on = w < walked;
@@ -402,8 +413,9 @@ void Game::drawMap() {
   // Lantern Oak at the end of the road
   int embers = done / kPerChapter;
   {
-    float x = nodeX(kMissions) + 66 - cam, y = 84;
+    float x = nodeX(kMissions) + 88 - cam, y = 90;
     if (x < W + 50) {
+      if (done == kMissions) glow(x, y - 36, 44 + fsin(time_ * 3) * 4, 0xFFF0B0, 0.9f);
       line(x, y, x, y - 26, 6, 4, 0x4A3028);
       line(x, y - 16, x + 13, y - 32, 3, 2, 0x4A3028);
       line(x, y - 16, x - 13, y - 32, 3, 2, 0x4A3028);
@@ -464,6 +476,7 @@ void Game::drawMap() {
   }
   // Header: chapter and embers
   int chapter = node_ > 0 ? (node_ - 1) / kPerChapter : 0;
+  if (chapter >= kChapters) chapter = kChapters - 1;
   rect(0, 0, W, 20, kInk, 0.72f);
   prose(6, 3, node_ ? kChapterList[chapter].name : "Mossy Hollow", -1, kCream, 2);
   for (int i = 0; i < 4; i++) {
@@ -474,8 +487,10 @@ void Game::drawMap() {
   // Footer: what is here
   rect(0, 108, W, H - 108, kInk);
   rect(0, 109, W, H - 109, kPaper);
-  prose(8, 115, node_ ? kMissionList[node_ - 1].title : "Free Run", -1, kBrown, 2);
-  if (node_) {
+  prose(8, 115, node_ == kOak ? kOakName : node_ ? kMissionList[node_ - 1].title : "Free Run", -1, kBrown, 2);
+  if (node_ == kOak) {
+    if (fmodf(time_, 1.2f) < 0.85f) text(W - 8 - textWidth("SPACE", 2), 115, "SPACE", kOrange, 2);
+  } else if (node_) {
     for (int s = 0; s < 3; s++) art::star(W - 48 + s * 17.0f, 122, 7, s < save_.stars[node_ - 1] ? 0xF2A020 : 0xD9C4A0);
   } else {
     char s[16];

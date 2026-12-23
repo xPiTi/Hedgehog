@@ -114,6 +114,35 @@ int main(int argc, char** argv) {
         q.update(dt, none);
       }
     }
+    {
+      // Finish the last mission, roll on to the Oak and watch the ending, once whole and once skipping
+      Save s;
+      snprintf(s.name, sizeof s.name, "Bramble");
+      for (int i = 0; i < kMissions - 1; i++) s.stars[i] = (uint8_t)(1 + i % 3);
+      Game q;
+      q.begin(3, s);
+      auto pass = [&](float sec) { for (int i = 0; i < sec * 60; i++) q.update(dt, none); };
+      auto press = [&] { q.update(dt, jump); q.update(dt, none); };
+      press(); pass(1); press(); pass(1);
+      for (int i = 0; i < 9 && q.mode() != Mode::Play; i++) { press(); pass(0.4f); }
+      for (int i = 0; i < 60 * 200 && q.mode() == Mode::Play; i++) q.update(dt, autoplay(q));
+      pass(2.5f); press(); pass(1);
+      for (int i = 0; i < 30 && q.mode() == Mode::Story; i++) { press(); pass(0.4f); }
+      pass(2.5f); q.draw(); save(dir, "70_map_oak");
+      press(); pass(0.5f);
+      if (q.mode() != Mode::Ending) { printf("the Oak did not open\n"); return 1; }
+      for (int i = 0; i < 60 * 33; i++) {
+        q.draw();
+        if (i % 90 == 0) { snprintf(name, sizeof name, "71_oak_%04d", i); save(dir, name); }
+        q.update(dt, none);
+      }
+      press(); pass(1);
+      if (q.mode() != Mode::Map) { printf("the ending did not end\n"); return 1; }
+      press(); pass(1);
+      int n = 0;
+      for (; n < 20 && q.mode() == Mode::Ending; n++) { press(); pass(0.6f); }
+      if (q.mode() != Mode::Map || n > 8) { printf("the ending cannot be skipped\n"); return 1; }
+    }
     for (int k = 0; k < gfx::W; k++)
       if (guarded[k] || guarded[gfx::W * (gfx::H + 1) + k]) { printf("OUT OF BOUNDS WRITE\n"); return 1; }
     {
@@ -140,11 +169,11 @@ int main(int argc, char** argv) {
     static const char keys[] = "abnmpswz-=0\b\n;.,/ ";
     unsigned r = (unsigned)atoi(argv[2]) * 2654435761u + 1;
     auto rnd = [&](int n) { r ^= r << 13; r ^= r >> 17; r ^= r << 5; return (int)(r % (unsigned)n); };
-    int visits[7] = {};
+    int visits[8] = {};
     for (int round = 0; round < 12; round++) {
       Save s;
       if (round) snprintf(s.name, sizeof s.name, "Bramble");
-      for (int i = 0; i < round; i++) s.stars[i] = 1;
+      for (int i = 0; i < round + (round == 11); i++) s.stars[i] = 1;
       Game g;
       g.begin(r, s);
       Input in;
@@ -170,7 +199,7 @@ int main(int argc, char** argv) {
   if (argc >= 3 && !strcmp(argv[1], "sound")) {
     // Every effect, then 20 s of each tune, as WAV files plus level statistics.
     static const char* names[] = {"click", "blip", "nope", "jump", "roll", "food", "golden", "bounce", "leaves", "bump",
-                                  "splash", "win", "tumble", "caught", "tune_autumn", "tune_winter", "tune_spring", "tune_summer", "tune_chase"};
+                                  "splash", "win", "tumble", "caught", "nap", "tune_autumn", "tune_winter", "tune_spring", "tune_summer", "tune_chase"};
     const int effects = (int)Sfx::Count;
     int bad = 0;
     for (int i = 0; i < effects + 5; i++) {

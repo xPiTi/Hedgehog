@@ -13,7 +13,7 @@ struct Input {
   char key = 0;  // key that went down since the last call: a letter, '\b' or '\n'
 };
 
-enum class Mode : uint8_t { Title, Name, Story, Map, Play, Won, Over };
+enum class Mode : uint8_t { Title, Name, Story, Map, Play, Won, Over, Ending };
 
 constexpr int kMaxVolume = 5;
 
@@ -152,6 +152,11 @@ class Game {
   void drawTitle();
   void drawOver();
   void drawCaught();
+
+  // ending.cpp
+  void stepEnding(bool jump, bool back);
+  void drawEnding();
+  int endingTune() const;
 
   Mode mode_ = Mode::Title;
   bool paused_ = false;

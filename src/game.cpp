@@ -513,6 +513,10 @@ void Game::tick(float dt, const Input& in) {
         go(m.thanks[0] ? Mode::Story : Mode::Map);
       }
       break;
+    case Mode::Ending:
+      want = 0;
+      stepEnding(jump, back);
+      break;
     case Mode::Over:
       want = 0;
       stepOver();
@@ -1060,6 +1064,8 @@ void Game::draw() {
   P(9)
   if (mode_ == Mode::Map) {
     drawMap();
+  } else if (mode_ == Mode::Ending) {
+    drawEnding();
   } else {
     drawSky();
     P(0)

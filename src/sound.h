@@ -4,7 +4,7 @@
 #include <stdint.h>
 
 enum class Sfx : uint8_t {
-  Click, Blip, Nope, Jump, Roll, Food, Golden, Bounce, Leaves, Bump, Splash, Win, Tumble, Caught, Count
+  Click, Blip, Nope, Jump, Roll, Food, Golden, Bounce, Leaves, Bump, Splash, Win, Tumble, Caught, Nap, Count
 };
 
 class Synth {

@@ -28,6 +28,8 @@ struct HogPose {
 void hog(float x, float y, float scale, const HogPose& pose, const uint8_t* carried, int carry);
 void ball(float x, float y, float scale, float spin, const uint8_t* carried, int carry);
 
+void sleepingHog(float x, float y, float scale, float time);
+
 void food(int type, float x, float y, float r);
 void stump(float x, float y, const Palette& p);
 void rock(float x, float y, const Palette& p);
@@ -40,7 +42,10 @@ void toadstool(float x, float y, float squash);
 void lanternPost(float x, float y, float time);
 void ember(float x, float y, float r, int season, float time);
 void star(float x, float y, float r, gfx::Col c);
-void gloom(float x, float y, float time, bool eyesOnly);
+void gloom(float x, float y, float time, bool eyesOnly, bool content = false);
+// The Lantern Oak. lit: how awake each of its four boughs is, 0..1.
+void oak(float x, float y, const float lit[4], float time);
+void oakBranch(float x, float y, int i, float& bx, float& by);  // where an ember sits
 void gloomFace(float x, float y, float scale, float open, float time);  // the Gloom, no longer hiding its teeth
 void jaws(float open);  // the whole screen as a mouth: 1 wide open, 0 shut
 void quill(float x, float y, float angle);
