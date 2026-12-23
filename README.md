@@ -12,6 +12,7 @@ progress map, plus an endless free run from the burrow.
 | Roll (hold) / dive in mid-air | down arrow (`.`), `S`, `Z` |
 | Pause | `P` or `Esc` (`` ` ``), then `M` for the map |
 | Map | left / right arrows (`,` `/`), `Space` to go, `Esc` for the title |
+| Volume | `-` and `=` (plus), `0` to mute or unmute; not while typing a name |
 | Rename | `N` on the title screen |
 
 ## Rules
@@ -22,7 +23,8 @@ progress map, plus an endless free run from the burrow.
 - Bounce on toadstools, roll through leaf piles, and look for golden apples, which fill your spines.
 - Missions earn up to three stars: none, up to two, or more bumps.
 - In a chase, bumps let the Gloom catch up instead; a clean stretch shakes it off.
-- Name, stars and best free-run score are kept in flash.
+- Sound starts muted, and the speaker stays switched off until you turn it up.
+- Name, stars, volume and best free-run score are kept in flash.
 
 ## Changing the story
 
@@ -51,12 +53,15 @@ button or power-cycle it. The serial port (115200) prints frame rate and state e
 - `src/campaign.cpp` - story pages, naming, map, mission goals
 - `src/game.*` - rules, scenery, screens
 - `src/art.*` - characters, props, season palettes
+- `src/sound.*` - software synth: effects and a tune per season
 - `src/gfx.*` - anti-aliased software renderer and font
 - `tools/preview.cpp` - runs the same game on a PC: screenshots and automated play
 
 ```
 c++ -std=c++17 -O2 src/*.cpp tools/preview.cpp -o build/preview
 build/preview missions 12
+build/preview fuzz 1
+build/preview sound build
 build/preview soak 0 10
 build/preview shots build && python tools/sheet.py build build/sheet.png
 ```

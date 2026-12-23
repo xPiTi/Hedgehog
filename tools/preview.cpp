@@ -1,6 +1,8 @@
 // Desktop harness: an autoplayer runs the real game code and writes frames as PPM.
 //   preview shots <dir>            scripted screenshots of every screen and season
 //   preview soak <first> <count>   play <count> seeded free runs, print statistics
+//   preview fuzz <seed>            random keys on every screen
+//   preview sound <dir>            effects and tunes as WAV files
 //   preview missions <seeds>       play every mission <seeds> times, fail if one cannot be finished
 #include <stdio.h>
 #include <stdlib.h>
@@ -69,6 +71,7 @@ int main(int argc, char** argv) {
     type("\n"); wait(1); snap("03_story_typing"); wait(3); snap("04_story");
     for (int i = 0; i < 40 && g.mode() != Mode::Map; i++) { tap(jump); wait(0.3f); }
     wait(1); snap("05_map_start");
+    type("-"); snap("05b_muted"); type("==="); snap("05c_volume"); type("0"); wait(2);
     tap(jump); wait(5); snap("06_brief");
     tap(jump); wait(3); snap("07_brief2");
     tap(jump); wait(3); snap("07_goal");
@@ -109,6 +112,72 @@ int main(int argc, char** argv) {
       q.draw(); snprintf(name, sizeof name, "4%d_map", m / 3); save(dir, name);
     }
     return 0;
+  }
+  if (argc >= 3 && !strcmp(argv[1], "fuzz")) {
+    // Hammers random keys on every screen; run it with sanitizers on.
+    static const char keys[] = "abnmpswz-=0\b\n;.,/ ";
+    unsigned r = (unsigned)atoi(argv[2]) * 2654435761u + 1;
+    auto rnd = [&](int n) { r ^= r << 13; r ^= r >> 17; r ^= r << 5; return (int)(r % (unsigned)n); };
+    int visits[7] = {};
+    for (int round = 0; round < 12; round++) {
+      Save s;
+      if (round) snprintf(s.name, sizeof s.name, "Bramble");
+      for (int i = 0; i < round; i++) s.stars[i] = 1;
+      Game g;
+      g.begin(r, s);
+      Input in;
+      for (int i = 0; i < 60 * 240; i++) {
+        in.key = 0;
+        if (g.mode() == Mode::Map ? rnd(3) == 0 : rnd(9) == 0) {
+          in.left = rnd(2); in.right = rnd(3) == 0; in.jump = rnd(4) == 0; in.roll = rnd(4) == 0;
+          in.pause = rnd(30) == 0; in.back = rnd(30) == 0; in.key = keys[rnd(sizeof keys - 1)];
+        }
+        g.update(dt, in);
+        if (i % 6 == 0) g.draw();
+        visits[(int)g.mode()]++;
+      }
+      for (int k = 0; k < gfx::W; k++)
+        if (guarded[k] || guarded[gfx::W * (gfx::H + 1) + k]) { printf("OUT OF BOUNDS WRITE\n"); return 1; }
+    }
+    printf("fuzz ok, steps per screen:");
+    for (int v : visits) printf(" %d", v);
+    puts("");
+    return 0;
+  }
+  if (argc >= 3 && !strcmp(argv[1], "sound")) {
+    // Every effect, then 20 s of each tune, as WAV files plus level statistics.
+    static const char* names[] = {"click", "blip", "nope", "jump", "roll", "food", "golden", "bounce", "leaves", "bump",
+                                  "splash", "win", "nap", "tune_autumn", "tune_winter", "tune_spring", "tune_summer", "tune_chase"};
+    const int effects = (int)Sfx::Count;
+    int bad = 0;
+    for (int i = 0; i < effects + 5; i++) {
+      static int16_t pcm[Synth::kRate * 20];
+      int n = i < effects ? Synth::kRate * 3 / 2 : Synth::kRate * 20;
+      Synth y;
+      if (i < effects) y.play((Sfx)i);
+      else y.music(i - effects == 4 ? 1 : i - effects, i - effects == 4);
+      for (int o = 0; o < n; o += 160) y.render(pcm + o, 160);
+      int peak = 0, jump = 0;
+      double sum = 0;
+      for (int k = 0; k < n; k++) {
+        int a = abs(pcm[k]);
+        if (a > peak) peak = a;
+        if (k && abs(pcm[k] - pcm[k - 1]) > jump) jump = abs(pcm[k] - pcm[k - 1]);
+        sum += pcm[k];
+      }
+      bool ok = peak > 1500 && peak < 31000 && abs((int)(sum / n)) < 400 && (i >= effects || abs(pcm[n - 1]) < 5);
+      printf("%-12s peak %5d  biggest step %5d  mean %4d %s\n", names[i], peak, jump, (int)(sum / n), ok ? "" : "CHECK");
+      bad += !ok;
+      char path[512];
+      snprintf(path, sizeof path, "%s/%s.wav", argv[2], names[i]);
+      FILE* f = fopen(path, "wb");
+      if (!f) { perror(path); return 1; }
+      uint32_t bytes = n * 2, h[11] = {0x46464952, 36 + bytes, 0x45564157, 0x20746D66, 16, 0x00010001, Synth::kRate, Synth::kRate * 2, 0x00100002, 0x61746164, bytes};
+      fwrite(h, 4, 11, f);
+      fwrite(pcm, 2, n, f);
+      fclose(f);
+    }
+    return bad != 0;
   }
   if (argc >= 3 && !strcmp(argv[1], "missions")) {
     int bad = 0;

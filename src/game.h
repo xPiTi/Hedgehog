@@ -2,6 +2,7 @@
 #pragma once
 #include <stdint.h>
 
+#include "sound.h"
 #include "story.h"
 
 struct Input {
@@ -14,11 +15,14 @@ struct Input {
 
 enum class Mode : uint8_t { Title, Name, Story, Map, Play, Won, Over };
 
+constexpr int kMaxVolume = 5;
+
 // What survives a power cycle.
 struct Save {
   int best = 0;                   // free run score
   char name[10] = "";             // empty until chosen
   uint8_t stars[kMissions] = {};  // 0 = not finished
+  uint8_t volume = 0;             // 0 = muted, up to kMaxVolume
 };
 
 // Things the world scrolls past.
@@ -61,6 +65,11 @@ class Game {
   const Save& save() const { return save_; }
   void update(float dt, const Input& in);
   void draw();
+
+  // Sounds started since the last call, one bit per Sfx.
+  uint32_t takeSounds() { uint32_t s = sounds_; sounds_ = 0; return s; }
+  int tune() const;  // season to play music for, -1 for none
+  bool chased() const { return mode_ == Mode::Play && mission_ >= 0 && kMissionList[mission_].rules & CHASE; }
 
   int score() const { return (int)score_; }
   Mode mode() const { return mode_; }
@@ -114,6 +123,9 @@ class Game {
   void tellGoal();
   void storyAdvance(bool skip);
   void onKey(char k);
+  bool volumeKey(char k);
+  void drawVolume();
+  void sfx(Sfx s) { sounds_ |= 1u << (int)s; }
   void enterMap();
   void stepMap(float dt, int dir, bool confirm);
   void drawStory();
@@ -142,6 +154,9 @@ class Game {
   Save save_;
   bool dirty_ = false;
   bool newBest_ = false;
+  uint32_t sounds_ = 0;
+  float volumeShown_ = 0;  // seconds the volume panel stays up
+  uint8_t unmuteTo_ = 2;
 
   static constexpr float kFade = 0.36f;
   Mode next_ = Mode::Title;

@@ -73,15 +73,75 @@ static void displayTask(void*) {
     for (int i = 0; i < gfx::W * gfx::H / 2; i++) p[i] = (p[i] & 0x00FF00FF) << 8 | (p[i] >> 8 & 0x00FF00FF);
     lcd.pushImageDMA(0, 0, gfx::W, gfx::H, reinterpret_cast<lgfx::swap565_t*>(frame));
     lcd.waitDMA();
+    // The transfer busy-waits. Sleep a moment every frame, or the idle task on this core
+    // starves and the watchdog reboots the chip.
+    vTaskDelay(2);
     xQueueSend(freeFrames, &frame, portMAX_DELAY);
   }
+}
+
+// ---------------------------------------------------------------- sound
+// The speaker is only powered while the volume is above zero, so muted means truly silent.
+
+struct SoundEvent { uint32_t effects; int8_t season; bool chase; };
+static QueueHandle_t soundEvents;
+static SemaphoreHandle_t speakerLock;  // held while the task feeds the speaker
+static volatile bool speakerOn = false;
+
+static void soundTask(void*) {
+  constexpr int kBlock = 160;  // 10 ms
+  static int16_t blocks[3][kBlock];  // one playing, one queued, one being filled
+  static Synth synth;
+  int next = 0;
+  for (;;) {
+    xSemaphoreTake(speakerLock, portMAX_DELAY);
+    if (speakerOn) {
+      SoundEvent e;
+      while (xQueueReceive(soundEvents, &e, 0)) {
+        synth.music(e.season, e.chase);
+        for (int i = 0; i < (int)Sfx::Count; i++)
+          if (e.effects >> i & 1) synth.play((Sfx)i);
+      }
+      synth.render(blocks[next], kBlock);
+      M5Cardputer.Speaker.playRaw(blocks[next], kBlock, Synth::kRate, false, 1, 0);  // waits for a free slot
+      next = (next + 1) % 3;
+    }
+    xSemaphoreGive(speakerLock);
+    if (!speakerOn) vTaskDelay(pdMS_TO_TICKS(20));
+  }
+}
+
+static void updateSound() {
+  static const uint8_t loudness[kMaxVolume + 1] = {0, 35, 65, 105, 160, 230};
+  static int volume = 0;
+  static SoundEvent last = {0, -2, false};
+  int want = game.save().volume;
+  if (want != volume) {
+    if (want == 0) {
+      speakerOn = false;
+      xSemaphoreTake(speakerLock, portMAX_DELAY);
+      M5Cardputer.Speaker.end();
+      xSemaphoreGive(speakerLock);
+    } else {
+      M5Cardputer.Speaker.setVolume(loudness[want]);
+      if (volume == 0) {
+        xQueueReset(soundEvents);
+        last.season = -2;
+        speakerOn = M5Cardputer.Speaker.begin();
+      }
+    }
+    volume = want;
+  }
+  SoundEvent e = {game.takeSounds(), (int8_t)game.tune(), game.chased()};
+  if (!speakerOn || (!e.effects && e.season == last.season && e.chase == last.chase)) return;
+  if (xQueueSend(soundEvents, &e, 0)) last = e;
 }
 
 void setup() {
   Serial.begin(115200);
   Serial.setTxTimeoutMs(0);  // never stall the game when no PC is listening
   auto cfg = M5.config();
-  cfg.internal_spk = false;
+  cfg.internal_spk = true;  // only configures it; updateSound() switches it on
   cfg.internal_mic = false;
   M5Cardputer.begin(cfg, true);
   // Which rotation is landscape depends on the board and M5GFX version.
@@ -90,6 +150,17 @@ void setup() {
     if (M5Cardputer.Display.width() > M5Cardputer.Display.height()) break;
   }
   M5Cardputer.Display.setBrightness(140);
+
+  auto spk = M5Cardputer.Speaker.config();
+  spk.task_pinned_core = 0;
+  spk.task_priority = 4;  // above the display task, which hogs core 0
+  spk.dma_buf_count = 4;  // short queue, so effects are not late
+  M5Cardputer.Speaker.config(spk);
+  soundEvents = xQueueCreate(8, sizeof(SoundEvent));
+  speakerLock = xSemaphoreCreateMutex();
+  if (!soundEvents || !speakerLock ||
+      xTaskCreatePinnedToCore(soundTask, "sound", 4096, nullptr, 3, nullptr, 0) != pdPASS)
+    halt("Out of memory");
 
   freeFrames = xQueueCreate(2, sizeof(uint16_t*));
   readyFrames = xQueueCreate(2, sizeof(uint16_t*));
@@ -104,6 +175,7 @@ void setup() {
   save.best = prefs.getInt("best", 0);
   prefs.getString("name", save.name, sizeof save.name);
   prefs.getBytes("stars", save.stars, sizeof save.stars);
+  save.volume = prefs.getUChar("volume", 0);  // muted until the player turns it up
 
   game.begin(esp_random(), save);
   if (xTaskCreatePinnedToCore(displayTask, "display", 4096, nullptr, 2, nullptr, 0) != pdPASS) halt("Out of memory");
@@ -121,7 +193,9 @@ void loop() {
     prefs.putInt("best", s.best);
     prefs.putString("name", s.name);
     prefs.putBytes("stars", s.stars, sizeof s.stars);
+    prefs.putUChar("volume", s.volume);
   }
+  updateSound();
   uint16_t* frame;
   xQueueReceive(freeFrames, &frame, portMAX_DELAY);
   gfx::target(frame);

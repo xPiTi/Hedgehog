@@ -55,6 +55,7 @@ void Game::begin(uint32_t seed, const Save& save) {
   rng_ = seed ? seed : 1;
   save_ = save;
   save_.name[sizeof save_.name - 1] = 0;
+  if (save_.volume > kMaxVolume) save_.volume = 0;
   mode_ = Mode::Title;
   modeTime_ = 0;
   updatePalette();
@@ -241,6 +242,7 @@ void Game::award(int points) {
 
 void Game::hurt(Kind by) {
   bumps_++;
+  sfx(by == Kind::Puddle ? Sfx::Splash : Sfx::Bump);
   shake_ = 0.35f;
   if (by == Kind::Puddle)
     for (int i = 0; i < 12; i++) emit(Bit::Splash, kHogX + rnd(-8, 8), kGround, rnd(-60, 60), rnd(-150, -60), 0.6f);
@@ -261,6 +263,7 @@ void Game::hurt(Kind by) {
     return;
   }
   mode_ = Mode::Over;
+  sfx(Sfx::Nap);
   modeTime_ = 0;
   rolling_ = false;
   y_ = kGround;
@@ -282,6 +285,7 @@ void Game::collide() {
         float dy = t.y - (y_ - 10);
         if (dx * dx + dy * dy > 15 * 15) break;
         bool gold = t.kind == Kind::Golden;
+        sfx(gold ? Sfx::Golden : Sfx::Food);
         for (int i = 0; i < 6; i++) emit(Bit::Spark, t.x, t.y, rnd(-60, 60), rnd(-60, 60), 0.3f);
         if (gold) {
           while (carry_ < kMaxCarry) carried_[carry_++] = art::GoldenApple;
@@ -306,6 +310,7 @@ void Game::collide() {
           for (int i = 0; i < 20; i++)
             emit(Bit::Leaf, t.x + rnd(-12, 12), kGround - rnd(0, 9), rnd(-30, 110), rnd(-150, -40), 1.3f, irnd(3));
           t.kind = Kind::None;
+          sfx(Sfx::Leaves);
           award(25);
           progress(Goal::Piles);
         }
@@ -318,6 +323,7 @@ void Game::collide() {
           squash_ = -0.25f;
           t.t = 0.35f;
           t.used = true;
+          sfx(Sfx::Bounce);
           award(15);
           progress(Goal::Bounce);
         }
@@ -348,6 +354,7 @@ void Game::step(float dt, const Input& in) {
   jumpBuf_ = jumpHit ? 0.12f : jumpBuf_ - dt;
   coyote_ = grounded_ ? 0.08f : coyote_ - dt;
   if (jumpBuf_ > 0 && coyote_ > 0) {
+    sfx(Sfx::Jump);
     vy_ = -kJump;
     grounded_ = rolling_ = false;
     jumpBuf_ = coyote_ = 0;
@@ -357,6 +364,7 @@ void Game::step(float dt, const Input& in) {
 
   if (!grounded_) {
     if (rollHit) {  // dive
+      if (!rolling_) sfx(Sfx::Roll);
       rolling_ = true;
       rollTime_ = 0;
       if (vy_ < 260) vy_ = 260;
@@ -375,6 +383,7 @@ void Game::step(float dt, const Input& in) {
   } else {
     rollCool_ -= dt;
     if (!rolling_ && rollCool_ <= 0 && in.roll && rollTime_ == 0) {
+      sfx(Sfx::Roll);
       rolling_ = true;
       for (int i = 0; i < 4; i++) emit(Bit::Dust, kHogX - 6, kGround, rnd(-60, -10), rnd(-30, -5), 0.4f);
     }
@@ -414,6 +423,7 @@ void Game::tick(float dt, const Input& in) {
   bool back = in.back && !prev_.back;
   int dir = (in.right && !prev_.right) - (in.left && !prev_.left);
   time_ += dt;
+  if (volumeShown_ > 0) volumeShown_ -= dt;
   if (fade_ > 0) {  // screens change at the darkest moment; keys wait until it clears
     bool before = fade_ > kFade / 2;
     fade_ -= dt;
@@ -422,11 +432,15 @@ void Game::tick(float dt, const Input& in) {
     dir = 0;
   }
   if (mode_ == Mode::Play && paused_) {
-    if (jump || roll || pause) paused_ = false;
+    if (jump || roll || pause) {
+      paused_ = false;
+      sfx(Sfx::Click);
+    }
     return;
   }
   if (mode_ == Mode::Play && pause) {
     paused_ = true;
+    sfx(Sfx::Click);
     return;
   }
   modeTime_ += dt;
@@ -435,6 +449,7 @@ void Game::tick(float dt, const Input& in) {
   switch (mode_) {
     case Mode::Title:
       if (jump) {
+        sfx(Sfx::Click);
         if (save_.name[0]) go(Mode::Map);
         else {
           draft_[0] = 0;
@@ -472,6 +487,7 @@ void Game::tick(float dt, const Input& in) {
     case Mode::Over:
       want = 0;
       if (modeTime_ > 0.7f) {
+        if (jump || back) sfx(Sfx::Click);
         if (jump) go(Mode::Play);
         else if (back) go(Mode::Map);
       }
@@ -885,11 +901,12 @@ void Game::drawTitle() {
 
   if (fmodf(time_, 1.2f) < 0.85f) textCenter(W / 2 + 22, 72, "PRESS SPACE", 0xFFFFFF, kInk, 2);
   char s[24];
-  switch ((int)(time_ / 2.6f) % (save_.name[0] ? 5 : 3)) {
+  switch ((int)(time_ / 2.6f) % (save_.name[0] ? 6 : 4)) {
     case 0: snprintf(s, sizeof s, "SPACE OR ^: JUMP"); break;
     case 1: snprintf(s, sizeof s, "HOLD _: ROLL UP"); break;
     case 2: snprintf(s, sizeof s, "CARRY FOOD = SAFE"); break;
-    case 3: snprintf(s, sizeof s, "HELLO, %s!", save_.name); break;
+    case 3: snprintf(s, sizeof s, "- +: SOUND"); break;
+    case 4: snprintf(s, sizeof s, "HELLO, %s!", save_.name); break;
     default: snprintf(s, sizeof s, "N: CHANGE NAME");
   }
   textCenter(W / 2, 119, s, kCream, kInk, 2);
@@ -960,6 +977,7 @@ void Game::draw() {
       default: drawOver();
     }
   }
+  if (volumeShown_ > 0) drawVolume();
   if (fade_ > 0) rect(0, 0, W, H, 0x120C18, 1 - fabsf(fade_ - kFade / 2) / (kFade / 2));
   P(7)
 }

@@ -47,6 +47,7 @@ void Game::checkGoal() {
   const Mission& m = kMissionList[mission_];
   if (m.goal == Goal::Deliver && carry_ < m.carry) return;
   mode_ = Mode::Won;
+  sfx(Sfx::Win);
   modeTime_ = 0;
   rolling_ = false;
   stars_ = bumps_ == 0 ? 3 : bumps_ <= 2 ? 2 : 1;
@@ -140,6 +141,7 @@ static const char* layout(const char* p, Line out[kLines], int& lines) {
 }
 
 void Game::storyAdvance(bool skip) {
+  sfx(Sfx::Blip);
   Line l[kLines];
   int n, total = 0;
   const char* next = layout(page_, l, n);
@@ -179,11 +181,52 @@ void Game::drawStory() {
 
 // ---------------------------------------------------------------- naming
 
+// - and + change the volume, 0 toggles mute. While naming, those keys type.
+bool Game::volumeKey(char k) {
+  if (mode_ == Mode::Name) return false;
+  int v = save_.volume;
+  if (k == '-') v--;
+  else if (k == '=' || k == '+') v++;
+  else if (k == '0') v = v ? 0 : unmuteTo_;
+  else return false;
+  v = v < 0 ? 0 : v > kMaxVolume ? kMaxVolume : v;
+  if (k == '0' && !v && save_.volume) unmuteTo_ = save_.volume;
+  if (v != save_.volume) dirty_ = true;
+  save_.volume = (uint8_t)v;
+  volumeShown_ = 1.5f;
+  sfx(Sfx::Click);
+  return true;
+}
+
+int Game::tune() const {
+  if (paused_ || mode_ == Mode::Over || mode_ == Mode::Won) return -1;
+  return seasonNow;
+}
+
+void Game::drawVolume() {
+  const int x = 62, y = 28;
+  roundRect(x, y, 116, 26, 7, kInk, 0.88f);
+  Col c = save_.volume ? kCream : 0xFF8A70;
+  rect(x + 9, y + 10, 4, 6, c);
+  tri(x + 11, y + 12.5f, x + 19, y + 5, x + 19, y + 20, c);
+  if (!save_.volume) {
+    prose(x + 30, y + 6, "Muted", -1, c, 2);
+    line(x + 6, y + 21, x + 22, y + 4, 1.2f, 1.2f, 0xE8353F);
+    return;
+  }
+  for (int i = 0; i < kMaxVolume; i++) {
+    int h = 5 + i * 3;
+    roundRect(x + 30 + i * 16, y + 21 - h, 11, h, 2, i < save_.volume ? kGold : 0x5A5468);
+  }
+}
+
 void Game::onKey(char k) {
+  if (volumeKey(k)) return;
   if (fade_ > 0) return;
   if (mode_ == Mode::Name) {
     size_t n = strlen(draft_);
     bool letter = (k >= 'a' && k <= 'z') || (k >= 'A' && k <= 'Z');
+    sfx(Sfx::Blip);
     if (k == '\b' && n) {
       draft_[n - 1] = 0;
     } else if (k == '\n') {
@@ -242,11 +285,14 @@ void Game::stepMap(float dt, int dir, bool confirm) {
   spin_ += (d > 0 ? 14 : -14) * dt * (moving ? 1 : 0);
   if (dir) {
     int to = node_ + dir;
-    if (to >= 0 && to <= open) node_ = to;
+    bool ok = to >= 0 && to <= open;
+    if (ok) node_ = to;
     else nope_ = 0.3f;
+    sfx(ok ? Sfx::Blip : Sfx::Nope);
   }
   if (nope_ > 0) nope_ -= dt;
   if (confirm && !moving) {
+    sfx(Sfx::Click);
     mission_ = node_ - 1;
     if (mission_ < 0) {
       go(Mode::Play);
