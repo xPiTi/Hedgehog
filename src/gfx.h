@@ -42,6 +42,9 @@ int proseWidth(const char* s, int n, int scale);
 void prose(int x, int y, const char* s, int n, Col c, int scale);
 void textGrad(int x, int y, const char* s, Col top, Col bottom, int scale);
 
+// Moves the finished picture down (or up), for shaking the camera.
+void shift(int dy);
+
 // Darkens everything outside a pool of light.
 void lantern(float cx, float cy, float inner, float outer, Col dark, float a);
 

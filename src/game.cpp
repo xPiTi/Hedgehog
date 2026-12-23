@@ -25,6 +25,9 @@ constexpr float kStep = 1.0f / 60;
 constexpr float kGravity = 900, kJump = 310;
 constexpr float kSeasonLength = 2600;  // px
 constexpr float kHogHalf = 7, kHogFeet = 5, kStandH = 19, kBallH = 13;
+// Moments in the two ways a run can end, in seconds
+constexpr float kLand = 0.58f, kSettle = 0.82f;                             // tripped
+constexpr float kLunge = 0.6f, kBite = 0.95f, kDark = 1.25f, kFed = 1.65f;  // caught
 constexpr float kIvyBottom = Game::kGround - 17, kOwlY = Game::kGround - 25;
 
 // Deliberately smaller than the artwork: near misses should feel lucky, not unfair.
@@ -263,13 +266,38 @@ void Game::hurt(Kind by) {
     return;
   }
   mode_ = Mode::Over;
-  sfx(Sfx::Nap);
+  caught_ = chased;
+  felled_ = by;
+  sfx(caught_ ? Sfx::Caught : Sfx::Tumble);
   modeTime_ = 0;
   rolling_ = false;
+  crashY_ = y_;
+  // Tripping carries the hedgehog 56 px, clear over whatever it hit.
+  brake_ = caught_ ? 0.12f : clampf(speed_ * kStep / 56, 0.01f, 0.12f);
+  if (!caught_)
+    for (int i = 0; i < 5; i++) emit(Bit::Quill, kHogX, y_ - 14, rnd(-20, 90), rnd(-170, -80), 2.5f);
   y_ = kGround;
   if (mission_ < 0 && score() > save_.best) {
     save_.best = score();
     newBest_ = dirty_ = true;
+  }
+}
+
+float Game::overReady() const { return caught_ ? 2.2f : 1.2f; }
+
+void Game::stepOver() {
+  auto now = [&](float t) { return modeTime_ >= t && modeTime_ - kStep < t; };
+  if (caught_) {
+    if (now(kBite)) shake_ = 0.3f;
+    return;
+  }
+  if (now(kLand) || now(kSettle)) {
+    bool first = modeTime_ < kSettle;
+    if (first) shake_ = 0.25f;
+    for (int i = 0; i < (first ? 10 : 4); i++) {
+      if (felled_ == Kind::Puddle) emit(Bit::Splash, kHogX + rnd(-10, 10), kGround, rnd(-60, 60), rnd(-110, -40), 0.5f);
+      else emit(Bit::Dust, kHogX + rnd(-14, 14), kGround, rnd(-50, 50), rnd(-35, -5), 0.6f);
+    }
   }
 }
 
@@ -487,7 +515,8 @@ void Game::tick(float dt, const Input& in) {
       break;
     case Mode::Over:
       want = 0;
-      if (modeTime_ > 0.7f) {
+      stepOver();
+      if (modeTime_ > overReady()) {
         if (jump || back) sfx(Sfx::Click);
         if (jump) go(Mode::Play);
         else if (back) go(Mode::Map);
@@ -495,7 +524,7 @@ void Game::tick(float dt, const Input& in) {
       break;
   }
 
-  speed_ += (want - speed_) * (want == 0 ? 0.12f : 0.05f);
+  speed_ += (want - speed_) * (mode_ == Mode::Over ? brake_ : want == 0 ? 0.12f : 0.05f);
   float dx = speed_ * dt;
   dist_ += dx;
   if (dist_ > 100000) dist_ -= 100000;  // keep float precision
@@ -518,7 +547,8 @@ void Game::tick(float dt, const Input& in) {
   gloomX_ += (50 - gap_ * 20 - gloomX_) * 0.06f;
   for (auto& t : things_) {
     if (t.kind == Kind::None) continue;
-    t.x -= t.kind == Kind::Owl && mode_ == Mode::Play ? dx + 25 * dt : dx;
+    t.x -= dx;
+    if (t.kind == Kind::Owl) t.x -= dt * (mode_ == Mode::Play ? 25 : mode_ == Mode::Over ? 110 : 0);
     if (t.t > 0) t.t -= dt;
     if (t.x < -30) t.kind = Kind::None;
   }
@@ -564,7 +594,7 @@ void Game::moveParticles(float dt) {
     float scroll = p.bit == Bit::Spark ? 0 : speed_ * (p.bit == Bit::Snow ? 0.5f : 0.85f);
     p.x += (p.vx - scroll) * dt;
     p.y += p.vy * dt;
-    if (p.bit == Bit::Splash || p.bit == Bit::Food) p.vy += 420 * dt;
+    if (p.bit == Bit::Splash || p.bit == Bit::Food || p.bit == Bit::Quill) p.vy += 420 * dt;
     if (p.bit == Bit::Leaf) {
       if (p.vy < 24 && p.variant < 4) p.vy += 200 * dt;
       p.vx *= 0.99f;
@@ -573,6 +603,11 @@ void Game::moveParticles(float dt) {
     if (p.bit == Bit::Food && p.y > kGround - 3 && p.vy > 0) {
       p.y = kGround - 3;
       p.vy *= -0.55f;
+    }
+    if (p.bit == Bit::Quill && p.y > kGround - 1 && p.vy > 0) {  // stays where it falls
+      p.y = kGround - 1;
+      p.vx = p.vy = 0;
+      p.spin = 0.2f;
     }
     if (p.life <= 0 || p.x < -10 || p.y > kGround + 12) p.bit = Bit::None;
   }
@@ -818,6 +853,7 @@ void Game::drawParticles(bool front) {
       case Bit::Dust: circle(p.x, p.y, 3.2f - p.life * 4, mix(pal.grass, 0xFFFFFF, 0.5f), a * 0.55f); break;
       case Bit::Splash: circle(p.x, p.y, 1.4f, 0xBCE6FF, a); break;
       case Bit::Food: art::food(p.variant, p.x, p.y, 3.6f); break;
+      case Bit::Quill: art::quill(p.x, p.y, p.spin * 2); break;
       case Bit::Spark: circle(p.x, p.y, 1 + p.life * 3, 0xFFF3B0, a); break;
       default: break;
     }
@@ -826,11 +862,37 @@ void Game::drawParticles(bool front) {
 
 void Game::drawHog() {
   if (mode_ == Mode::Over) {
-    art::sleepingHog(kHogX, kGround, 1.1f, time_);
-    for (int i = 0; i < 3; i++) {
-      float t = fmodf(time_ * 0.5f + i * 0.33f, 1);
-      text((int)(kHogX + 14 + t * 14 + fsin(t * 7) * 3), (int)(kGround - 18 - t * 26), "Z", 0xFFFFFF, t > 0.45f ? 2 : 1, 1 - t);
+    if (caught_) return;  // see drawCaught
+    // Head over heels, one small bounce, then flat on its back.
+    float t = modeTime_, x = kHogX, y = kGround - 3, tilt = PI_F;
+    if (t < kLand) {
+      float p = t / kLand;
+      y = crashY_ + (y - crashY_) * p - 34 * 4 * p * (1 - p);
+      tilt = 3 * PI_F * p;
+    } else if (t < kSettle) {
+      float p = (t - kLand) / (kSettle - kLand);
+      y -= 7 * 4 * p * (1 - p);
+      tilt += 0.3f * fsin(p * PI_F);
+    } else {
+      tilt += fsin((t - kSettle) * 7) * (0.05f + 0.3f * fmaxf(0, 1 - (t - kSettle)));
     }
+    float lift = clampf((kGround - y) / 60, 0, 1);
+    ellipse(x, kGround + 2, 15 * (1 - lift * 0.5f), 2.2f, 0, mix(pal.grassDark, kInk, 0.4f), 0.6f - lift * 0.35f);
+    art::HogPose p;
+    p.limp = true;
+    p.tilt = tilt;
+    // Mostly still, with a twitch now and then
+    p.gait = t < kSettle ? t * 25 : fmodf(t, 1.9f) < 0.4f ? t * 38 : 0;
+    float a = time_ * 3.2f;
+    auto stars = [&](bool front) {
+      for (int i = 0; t > kSettle && i < 4; i++) {
+        float b = a + i * PI_F / 2, s = fsin(b);
+        if ((s > 0) == front) art::star(x - 11 + fcos(b) * 14, 87 + s * 4, 3.6f + s * 0.9f, front ? kGold : 0xD9A23A);
+      }
+    };
+    stars(false);
+    art::hog(x, y, 1, p, nullptr, 0);
+    stars(true);
     return;
   }
   float lift = (kGround - y_) / 60;
@@ -921,14 +983,18 @@ void Game::drawTitle() {
 }
 
 void Game::drawOver() {
-  float t = clampf(modeTime_ * 3, 0, 1);
+  float t = clampf((modeTime_ - overReady() + 0.3f) * 3, 0, 1);
+  if (t <= 0) return;
   t = 1 - (1 - t) * (1 - t);
   int x = 88, y = (int)(-90 + t * 104);
+  const Col band = caught_ ? 0x8C1424 : 0xE27A30;
   roundRect(x - 2, y - 2, 146, 88, 9, kInk, 0.85f);
   roundRect(x, y, 142, 84, 7, 0xFFF1D2);
-  roundRect(x, y, 142, 24, 7, 0xE27A30);
-  rect(x, y + 14, 142, 10, 0xE27A30);
-  textCenter(x + 71, y + 5, gap_ <= 0.5f ? "CAUGHT!" : "NAP TIME!", 0xFFFFFF, 0x7E3414, 2);
+  roundRect(x, y, 142, 24, 7, band);
+  rect(x, y + 14, 142, 10, band);
+  const char* title = caught_ ? "DEVOURED!" : felled_ == Kind::Puddle ? "SPLAT!" : felled_ == Kind::Ivy ? "TANGLED!"
+                      : felled_ == Kind::Owl ? "CLAWED!" : "TRIPPED!";
+  textCenter(x + 71, y + 5, title, 0xFFFFFF, caught_ ? 0x2A0408 : 0x7E3414, 2);
   char s[20];
   if (mission_ >= 0) snprintf(s, sizeof s, "%d/%d", goalNow(), goalTarget());
   else snprintf(s, sizeof s, "%d", score());
@@ -941,8 +1007,53 @@ void Game::drawOver() {
     else snprintf(s, sizeof s, "BEST %d", save_.best);
     text(x + 71 - textWidth(s, 2) / 2, y + 65, s, 0x9A6B4C, 2);
   }
-  if (modeTime_ > 0.7f)
+  if (modeTime_ > overReady())
     textCenter(W / 2, 119, fmodf(modeTime_, 4) < 2.4f ? "SPACE: RUN AGAIN" : "ESC: MAP", kCream, kInk, 2);
+}
+
+void Game::drawCaught() {
+  const float t = modeTime_;
+  if (t < kBite) {
+    // The light dies, something rises behind, and then it is everywhere.
+    float dread = clampf(t / kLunge, 0, 1), rush = clampf((t - kLunge) / (kBite - kLunge), 0, 1);
+    rush *= rush;
+    lantern(kHogX, 92, 60 - dread * 34, 150 - dread * 72, 0x040208, 0.97f);
+    float k = 1 + dread * 0.8f + rush * 5.5f;
+    auto face = [&] {
+      art::gloomFace(26 + rush * 94 + fsin(t * 60) * dread, 88 - dread * 32 - rush * 4, k, dread * 0.35f + rush * 0.65f, time_);
+    };
+    if (rush <= 0) face();
+    art::HogPose p;
+    p.scared = true;
+    art::hog(kHogX + fsin(t * 75) * 0.9f, kGround, 1, p, carried_, carry_);
+    if (rush > 0) face();
+    if (t > kBite - 0.13f) art::jaws((kBite - t) / 0.13f);
+    return;
+  }
+  if (t < kDark) {
+    float a = (t - kBite) / (kDark - kBite);
+    art::jaws(0);
+    rect(0, 0, W, H, t < kBite + 0.05f ? 0xFF2010 : 0x040208, t < kBite + 0.05f ? 0.6f : clampf(a * 1.6f, 0, 1));
+    return;
+  }
+  // Fed and pleased. Its supper is still looking around in there.
+  lantern(46, 78, 34, 104, 0x040208, 0.96f);
+  float kick = fmodf(t, 1.7f) < 0.35f ? fsin(fmodf(t, 1.7f) * 18) : 0, breath = fsin(t * 2.2f);
+  for (int i = 0; i < 6; i++)
+    circle(46 + (i - 2.5f) * 13, 106 + fsin(time_ * 2 + i) * 2, 9, 0x3A2560, 0.6f);
+  ellipse(46, 88, 34 + breath, 25 + breath, 0, 0x3A2560);
+  ellipse(46, 88, 32.5f + breath, 23.5f + breath, 0, 0x120A22);
+  if (kick != 0) circle(64, 86, 15 + kick * 5, 0x120A22);
+  float chew = t < 3.4f ? 0.16f + 0.16f * fsin(t * 13) : 0.04f;
+  art::gloomFace(46, 58 + breath, 1.5f, chew, time_);
+  if (fmodf(t, 2.3f) > 0.16f)
+    for (int i = 0; i < 2; i++) {
+      float x = 41 + i * 9 + kick * 2, look = fsin(t * 1.9f) * 1.3f;
+      circle(x, 95 - kick * 2, 3.3f, 0xFFFFFF);
+      circle(x + look, 95 - kick * 2, 1.4f, kInk);
+    }
+  for (int i = 0; i < 5; i++) art::quill(12 + i * 16.0f, 113 + (i & 1) * 3, 0.3f + i * 2.1f);
+  rect(0, 0, W, H, 0x040208, 1 - clampf((t - kDark) / (kFed - kDark), 0, 1));
 }
 
 void Game::draw() {
@@ -966,7 +1077,7 @@ void Game::draw() {
     P(4)
     const uint8_t rules = mission_ >= 0 && (mode_ == Mode::Play || mode_ == Mode::Won || mode_ == Mode::Over)
                               ? kMissionList[mission_].rules : 0;
-    if (rules & CHASE && mode_ != Mode::Won) art::gloom(gloomX_, kGround, time_, false);
+    if (rules & CHASE && mode_ == Mode::Play) art::gloom(gloomX_, kGround, time_, false);
     drawHog();
     drawParticles(true);
     P(5)
@@ -982,7 +1093,10 @@ void Game::draw() {
       case Mode::Story: drawStory(); break;
       case Mode::Play: drawHud(); break;
       case Mode::Won: drawWon(); break;
-      default: drawOver();
+      default:
+        if (caught_) drawCaught();
+        if (shake_ > 0) shift((int)(shake_ * 18 * fsin(shake_ * 70)));
+        drawOver();
     }
   }
   if (volumeShown_ > 0) drawVolume();

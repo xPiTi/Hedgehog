@@ -22,7 +22,7 @@ progress map, plus an endless free run from the burrow.
 - A bump knocks off everything you carry. A bump with bare spines ends the run.
 - Bounce on toadstools, roll through leaf piles, and look for golden apples, which fill your spines.
 - Missions earn up to three stars: none, up to two, or more bumps.
-- In a chase, bumps let the Gloom catch up instead; a clean stretch shakes it off.
+- In a chase, bumps let the Gloom catch up instead; a clean stretch shakes it off. Getting caught is not pretty.
 - The title shows the battery level. Warnings appear at 15% and 5%.
 - Sound starts muted, and the speaker stays switched off until you turn it up.
 - Name, stars, volume and best free-run score are kept in flash.

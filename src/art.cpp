@@ -51,7 +51,7 @@ struct Xf {
 };
 
 void hog(float px, float py, float k, const HogPose& pose, const uint8_t* carried, int carry) {
-  float bob = pose.airborne ? 0 : fabsf(fsin(pose.gait)) * 1.2f;
+  float bob = pose.airborne || pose.limp ? 0 : fabsf(fsin(pose.gait)) * 1.2f;
   Xf t(px, py - bob * k, k, pose.squash, pose.tilt);
   auto dot = [&](float u, float v, float r, Col c, float a = 1) { circle(t.X(u, v), t.Y(u, v), r * k, c, a); };
   auto stroke = [&](float u0, float v0, float u1, float v1, float r0, float r1, Col c) {
@@ -60,6 +60,10 @@ void hog(float px, float py, float k, const HogPose& pose, const uint8_t* carrie
   auto leg = [&](float u, float phase, Col c) {
     float sw = pose.airborne ? (u > 0 ? 3.0f : -3.0f) : fsin(pose.gait + phase) * 2.6f;
     float up = pose.airborne ? -1.2f : fmaxf(0, fcos(pose.gait + phase)) * -1.8f;
+    if (pose.limp) {
+      sw = (u > 0 ? 1.6f : -1.6f) + fsin(pose.gait + phase) * 1.3f;
+      up = 0.6f;
+    }
     stroke(u, -4, u + sw, -0.8f + up + bob, 1.6f, 1.4f, c);
     stroke(u + sw, -0.8f + up + bob, u + sw + 1.4f, -0.7f + up + bob, 1.2f, 1.0f, c);
   };
@@ -94,7 +98,14 @@ void hog(float px, float py, float k, const HogPose& pose, const uint8_t* carrie
   dot(4.6f, -12.4f, 2.6f, 0x8A5A40);
   dot(4.9f, -12.1f, 1.5f, 0xE9A08C);
   dot(8.4f, -5.4f, 1.6f, 0xF08C7C, 0.55f);
-  if (pose.blink) stroke(9.4f, -8.8f, 12, -8.6f, 0.45f, 0.45f, kInk);
+  if (pose.limp) {
+    stroke(9.2f, -10.8f, 12.6f, -7.4f, 0.6f, 0.6f, kInk);
+    stroke(12.6f, -10.8f, 9.2f, -7.4f, 0.6f, 0.6f, kInk);
+  } else if (pose.scared) {
+    dot(10.6f, -9.4f, 3.3f, kInk);
+    dot(10.6f, -9.4f, 2.7f, 0xFFFFFF);
+    dot(10.1f, -9.3f, 0.95f, kInk);
+  } else if (pose.blink) stroke(9.4f, -8.8f, 12, -8.6f, 0.45f, 0.45f, kInk);
   else {
     dot(10.8f, -9, 1.65f, kInk);
     dot(11.4f, -9.7f, 0.6f, 0xFFFFFF);
@@ -102,6 +113,8 @@ void hog(float px, float py, float k, const HogPose& pose, const uint8_t* carrie
   dot(17, -5.6f, 1.75f, kInk);
   dot(16.7f, -6.3f, 0.5f, 0xA9A0A8);
   stroke(12, -3.2f, 13.8f, -3.3f, 0.35f, 0.35f, 0x8A5540);
+  if (pose.limp) stroke(13, -3.2f, 14.6f, -0.4f, 1.2f, 1.5f, 0xE8607A);
+  if (pose.scared) dot(13, -3, 1.5f, 0x5A1A20);
 
   leg(-7, 0, 0xC98F66);
   leg(4, 0, 0xC98F66);
@@ -137,30 +150,6 @@ void ball(float x, float y, float k, float spin, const uint8_t* carried, int car
     float b = spin + 1.6f + i * 1.05f;
     food(carried[i], x + fcos(b) * 9 * k, cy + fsin(b) * 9 * k, 2.8f * k);
   }
-}
-
-void sleepingHog(float x, float y, float k, float time) {
-  float br = 1 + fsin(time * 2) * 0.03f;
-  for (int i = 0; i < 17; i++) {
-    float a = PI_F * 0.94f + i * (PI_F * 1.12f / 16);
-    line(x + fcos(a) * 9 * k, y - 6 * k + fsin(a) * 6 * k, x + fcos(a) * 14.5f * k * br,
-         y - 6 * k + fsin(a) * 11.5f * k * br, 2.3f * k, 0.3f * k, kSpineDark);
-  }
-  ellipse(x, y - 6.5f * k, 11.5f * k, 7.5f * k * br, 0, kSpineDark);
-  ellipse(x - k, y - 7.3f * k, 10 * k, 6 * k * br, 0, kSpineMid);
-  for (int r = 0; r < 2; r++)
-    for (int i = 0; i < 7 - r * 2; i++) {
-      float a = 3.35f + i * (r ? 0.62f : 0.45f), q = r ? 4.5f : 8;
-      float u = x + (fcos(a) * q - 1) * k, v = y + (-6.5f + fsin(a) * q * 0.62f) * k;
-      line(u, v, u + fcos(a) * 1.6f * k, v + fsin(a) * 2 * k, 0.75f * k, 0.2f * k, kSpineTip);
-    }
-  ellipse(x + 7 * k, y - 4 * k, 5.4f * k, 3.8f * k, 0.15f, kFace);
-  line(x + 8 * k, y - 3.6f * k, x + 12.5f * k, y - 2.4f * k, 2.6f * k, 1.3f * k, kFace);
-  circle(x + 13.4f * k, y - 2.7f * k, 1.6f * k, kInk);
-  line(x + 7.4f * k, y - 5 * k, x + 10 * k, y - 4.6f * k, 0.5f * k, 0.5f * k, kInk);
-  circle(x + 6.6f * k, y - 2.8f * k, 1.4f * k, 0xF08C7C, 0.6f);
-  circle(x + 3 * k, y - 8 * k, 2.4f * k, 0x8A5A40);
-  circle(x + 3.3f * k, y - 7.7f * k, 1.4f * k, 0xE9A08C);
 }
 
 void food(int type, float x, float y, float r) {
@@ -383,6 +372,59 @@ void gloom(float x, float y, float time, bool eyesOnly) {
       circle(ex + 1.1f, y - 19.4f, 1.6f, 0x17102C);
     }
   }
+}
+
+void gloomFace(float x, float y, float k, float open, float time) {
+  const Col skin = 0x120A22, gum = 0x6E0C1C;
+  for (int i = 0; i < 9; i++) {
+    float a = i * 0.7f + time * (i & 1 ? 0.9f : -0.7f);
+    circle(x + fcos(a) * 11 * k, y + fsin(a) * 11 * k, (8 + fsin(time * 3 + i) * 1.5f) * k, 0x3A2560, 0.6f);
+  }
+  circle(x, y, 15.5f * k, skin);
+  // Slanted, burning eyes
+  for (int s = -1; s <= 1; s += 2) {
+    float ex = x + s * 6.2f * k, ey = y - 5.5f * k;
+    glow(ex, ey, 9 * k, 0xFF3010, 0.65f);
+    ellipse(ex, ey, 4.3f * k, 2.5f * k, s * -0.45f, 0xFF4A1C);
+    ellipse(ex, ey, 3 * k, 1.6f * k, s * -0.45f, 0xFFD24A);
+    line(ex, ey - 1.7f * k, ex, ey + 1.7f * k, 0.55f * k, 0.55f * k, skin);
+  }
+  // A mouth that is far too wide, with two rows of teeth
+  float my = y + 5 * k, rx = 11.5f * k, ry = (1.6f + open * 6.5f) * k;
+  ellipse(x, my, rx + 0.9f * k, ry + 0.9f * k, 0, gum);
+  ellipse(x, my, rx, ry, 0, 0x240208);
+  if (open > 0.3f) ellipse(x, my + ry * 0.55f, rx * 0.5f, ry * 0.32f, 0, 0xA82038);
+  float len = (2.6f + open * 1.6f) * k, half = 1.35f * k;
+  for (int i = 0; i < 8; i++) {
+    float u = (i - 3.5f) / 4.2f, v = ry * sqrtf(1 - u * u), tx = x + u * rx;
+    float l = len * (i & 1 ? 1 : 0.72f);
+    tri(tx - half, my - v, tx + half, my - v, tx, my - v + l, 0xF4EAD0);
+    tx += half;
+    if (i < 7) tri(tx - half, my + v, tx + half, my + v, tx, my + v - l * 0.85f, 0xDCCDA8);
+  }
+}
+
+void jaws(float open) {
+  const Col gum = 0x5A0A18, tooth = 0xF4EAD0, shade = 0xB9A67E;
+  const float mid = H * 0.5f, gap = open * (mid + 30);
+  for (int side = -1; side <= 1; side += 2) {
+    float root = mid + side * (gap + 14);  // gum line
+    int edge = (int)clampf(root, 0, H);
+    if (side < 0) rect(0, 0, W, edge, gum);
+    else rect(0, edge, W, H - edge, gum);
+    for (int i = -1; i < 9; i++) {
+      float x = i * 30 + (side < 0 ? 0 : 15.0f), tip = root - side * (i & 1 ? 32.0f : 26.0f);
+      circle(x, root + side * 3, 14, 0x7E1224);
+      tri(x - 14, root, x + 14, root, x, tip, shade);
+      tri(x - 12, root, x + 6, root, x - 1, tip - side * -4, tooth);
+    }
+  }
+}
+
+void quill(float x, float y, float a) {
+  float u = fcos(a) * 4, v = fsin(a) * 4;
+  line(x - u, y - v, x + u, y + v, 1.3f, 0.5f, kSpineDark);
+  line(x, y, x + u, y + v, 0.7f, 0.3f, kSpineTip);
 }
 
 }  // namespace art

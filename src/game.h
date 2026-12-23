@@ -41,7 +41,7 @@ struct Thing {
   float x = 0, y = 0, t = 0;
 };
 
-enum class Bit : uint8_t { None, Leaf, Dust, Splash, Snow, Food, Spark };
+enum class Bit : uint8_t { None, Leaf, Dust, Splash, Snow, Food, Spark, Quill };
 
 struct Particle {
   Bit bit = Bit::None;
@@ -98,6 +98,8 @@ class Game {
   void go(Mode m) { if (fade_ <= 0) { next_ = m; fade_ = kFade; } }
   void enter(Mode m);
   void hurt(Kind by);
+  void stepOver();
+  float overReady() const;  // when the end animation makes way for the score
   void step(float dt, const Input& in);
   void spawn();
   void collide();
@@ -149,6 +151,7 @@ class Game {
   void drawHud();
   void drawTitle();
   void drawOver();
+  void drawCaught();
 
   Mode mode_ = Mode::Title;
   bool paused_ = false;
@@ -208,6 +211,9 @@ class Game {
   float gait_ = 0, spin_ = 0, squash_ = 0;
   float safe_ = 0;  // invulnerability after a bump
   float shake_ = 0;
+  Kind felled_ = Kind::None;  // what ended the run
+  bool caught_ = false;       // by the Gloom
+  float crashY_ = 0, brake_ = 0.12f;
   int carry_ = 0;
   uint8_t carried_[kMaxCarry] = {};
 

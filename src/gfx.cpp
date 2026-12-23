@@ -277,6 +277,12 @@ void glow(float cx, float cy, float r, Col c, float a) {
   }
 }
 
+void shift(int dy) {
+  int n = W * H, by = dy * W;
+  if (by > 0) memmove(fb + by, fb, (n - by) * sizeof *fb);
+  else if (by < 0) memmove(fb, fb - by, (n + by) * sizeof *fb);
+}
+
 void lantern(float cx, float cy, float inner, float outer, Col dark, float a) {
   Ink ink(dark, a);
   float i2 = inner * inner, k = 1 / (outer * outer - i2);

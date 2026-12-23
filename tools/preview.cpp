@@ -102,6 +102,20 @@ int main(int argc, char** argv) {
         q.draw(); save(dir, "31_over");
       }
     }
+    // Both endings, frame by frame: the free run trips, the chase gets caught
+    for (int m : {-1, 5, 11}) {
+      Game q;
+      q.begin(5, Save());
+      q.debugMission(m);
+      for (int i = 0; i < 60 * 90 && q.mode() == Mode::Play; i++) q.update(dt, none);
+      for (int i = 0; i < 60 * 6; i++) {
+        q.draw();
+        if (i < 144 ? i % 8 == 0 : i % 60 == 0) { snprintf(name, sizeof name, "6%c_end_%03d", 'b' + m / 3, i); save(dir, name); }
+        q.update(dt, none);
+      }
+    }
+    for (int k = 0; k < gfx::W; k++)
+      if (guarded[k] || guarded[gfx::W * (gfx::H + 1) + k]) { printf("OUT OF BOUNDS WRITE\n"); return 1; }
     {
       Game q;
       q.begin(1, Save());
@@ -156,12 +170,12 @@ int main(int argc, char** argv) {
   if (argc >= 3 && !strcmp(argv[1], "sound")) {
     // Every effect, then 20 s of each tune, as WAV files plus level statistics.
     static const char* names[] = {"click", "blip", "nope", "jump", "roll", "food", "golden", "bounce", "leaves", "bump",
-                                  "splash", "win", "nap", "tune_autumn", "tune_winter", "tune_spring", "tune_summer", "tune_chase"};
+                                  "splash", "win", "tumble", "caught", "tune_autumn", "tune_winter", "tune_spring", "tune_summer", "tune_chase"};
     const int effects = (int)Sfx::Count;
     int bad = 0;
     for (int i = 0; i < effects + 5; i++) {
       static int16_t pcm[Synth::kRate * 20];
-      int n = i < effects ? Synth::kRate * 3 / 2 : Synth::kRate * 20;
+      int n = i < effects ? Synth::kRate * 5 / 2 : Synth::kRate * 20;
       Synth y;
       if (i < effects) y.play((Sfx)i);
       else y.music(i - effects == 4 ? 1 : i - effects, i - effects == 4);

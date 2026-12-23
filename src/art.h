@@ -20,12 +20,13 @@ struct HogPose {
   float tilt = 0;    // body angle, radians
   bool blink = false;
   bool airborne = false;
+  bool limp = false;  // out cold: crossed eyes, tongue out, legs dangling
+  bool scared = false;
 };
 
 // (x, y) is the point on the ground below the hedgehog.
 void hog(float x, float y, float scale, const HogPose& pose, const uint8_t* carried, int carry);
 void ball(float x, float y, float scale, float spin, const uint8_t* carried, int carry);
-void sleepingHog(float x, float y, float scale, float time);
 
 void food(int type, float x, float y, float r);
 void stump(float x, float y, const Palette& p);
@@ -40,5 +41,8 @@ void lanternPost(float x, float y, float time);
 void ember(float x, float y, float r, int season, float time);
 void star(float x, float y, float r, gfx::Col c);
 void gloom(float x, float y, float time, bool eyesOnly);
+void gloomFace(float x, float y, float scale, float open, float time);  // the Gloom, no longer hiding its teeth
+void jaws(float open);  // the whole screen as a mouth: 1 wide open, 0 shut
+void quill(float x, float y, float angle);
 
 }  // namespace art

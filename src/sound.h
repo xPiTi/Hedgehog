@@ -4,7 +4,7 @@
 #include <stdint.h>
 
 enum class Sfx : uint8_t {
-  Click, Blip, Nope, Jump, Roll, Food, Golden, Bounce, Leaves, Bump, Splash, Win, Nap, Count
+  Click, Blip, Nope, Jump, Roll, Food, Golden, Bounce, Leaves, Bump, Splash, Win, Tumble, Caught, Count
 };
 
 class Synth {
@@ -18,10 +18,10 @@ class Synth {
  private:
   enum Wave : uint8_t { Soft, Reed, Noise };
   struct Voice {
-    Wave wave;
-    bool tune;  // belongs to the music
+    Wave wave = Soft;
+    bool tune = false;  // belongs to the music
     int wait = 0, left = 0, total = 1;
-    float phase, step, slide, amp, low;
+    float phase = 0, step = 0, slide = 1, amp = 0, low = 0;
   };
   void note(Wave w, float from, float to, int ms, float amp, int delayMs = 0, bool tune = false);
   void beat();

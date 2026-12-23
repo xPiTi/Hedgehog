@@ -96,14 +96,24 @@ void Synth::play(Sfx s) {
       }
       break;
     }
-    case Sfx::Nap: {
-      static const int down[] = {7, 4, 2, 0};
-      for (int i = 0; i < 4; i++) {
-        float f = pitch(69 + down[i]);
-        note(Soft, f, f * 0.985f, i == 3 ? 600 : 260, 0.32f, i * 210);
-      }
+    case Sfx::Tumble:  // up, over, down, and a head full of birds
+      note(Soft, 300, 760, 260, 0.30f, 60);
+      note(Soft, 760, 240, 260, 0.30f, 320);
+      note(Noise, 700, 250, 200, 0.55f, 570);
+      note(Reed, 190, 80, 220, 0.45f, 570);
+      note(Noise, 600, 250, 110, 0.30f, 800);
+      for (int i = 0; i < 4; i++) note(Soft, i & 1 ? 780 : 930, i & 1 ? 700 : 990, 120, 0.13f, 1050 + i * 190);
       break;
-    }
+    case Sfx::Caught:  // timed to the bite, see kBite in game.cpp
+      note(Reed, 70, 150, 950, 0.50f);
+      note(Reed, 74, 161, 950, 0.40f);
+      note(Noise, 300, 2400, 900, 0.45f, 50);
+      note(Reed, 1100, 1500, 300, 0.22f, 620);
+      note(Noise, 3000, 500, 200, 0.80f, 940);
+      note(Reed, 260, 50, 350, 0.60f, 940);
+      note(Soft, 330, 110, 190, 0.45f, 1500);
+      note(Soft, 210, 80, 260, 0.45f, 1690);
+      break;
     default: break;
   }
 }
