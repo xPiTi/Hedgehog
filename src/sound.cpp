@@ -62,16 +62,10 @@ void Synth::play(Sfx s) {
       note(Noise, 900, 2600, 170, 0.28f);
       note(Soft, 620, 330, 130, 0.22f);
       break;
-    case Sfx::Food: {  // climbs a scale while you keep collecting
-      static const int scale[] = {0, 2, 4, 7, 9, 12, 14, 16};
-      streak_ = sinceFood_ < kRate * 3 / 2 ? streak_ + 1 : 0;
-      if (streak_ > 7) streak_ = 7;
-      sinceFood_ = 0;
-      float f = pitch(76 + scale[streak_]);
-      note(Soft, f, f, 60, 0.32f);
-      note(Soft, f * 1.5f, f * 1.5f, 110, 0.30f, 50);
+    case Sfx::Food:  // heard constantly, so always the same soft, low pluck
+      note(Soft, pitch(67), pitch(67), 55, 0.26f);
+      note(Soft, pitch(72), pitch(72), 100, 0.24f, 45);
       break;
-    }
     case Sfx::Golden:
       for (int i = 0; i < 5; i++) {
         static const int up[] = {0, 4, 7, 12, 16};
@@ -150,7 +144,6 @@ void Synth::beat() {
 void Synth::render(int16_t* out, int n) {
   for (int i = 0; i < n; i++) {
     if (season_ >= 0 && --untilBeat_ <= 0) beat();
-    if (sinceFood_ < kRate * 60) sinceFood_++;
     float mix = 0;
     for (auto& v : voices_) {
       if (!v.left) continue;

@@ -65,7 +65,7 @@ int main(int argc, char** argv) {
     auto snap = [&](const char* name) { g.draw(); save(dir, name); };
     auto tap = [&](Input in) { g.update(dt, in); g.update(dt, none); };
     auto type = [&](const char* s) { for (; *s; s++) { Input k; k.key = *s; tap(k); } };
-    wait(1.5f); snap("00_title");
+    g.setBattery(100); wait(1.5f); snap("00_title");
     tap(jump); wait(0.5f); snap("01_name_empty");
     type("bramblex\b"); snap("02_name");
     type("\n"); wait(1); snap("03_story_typing"); wait(3); snap("04_story");
@@ -80,6 +80,7 @@ int main(int argc, char** argv) {
       for (int i = 0; i < 60 * until && g.mode() == Mode::Play; i++) g.update(dt, autoplay(g));
     };
     play(6); snap("08_play");
+    g.setBattery(14); wait(0.1f); snap("08b_low"); wait(0.02f); play(4.5f); snap("08c_low_icon"); g.setBattery(4); play(0.2f); snap("08d_empty");
     play(200); wait(0.4f); snap("09_hooray"); wait(2.2f); snap("10_won");
     tap(jump); wait(4); snap("11_thanks");
     for (int i = 0; i < 40 && g.mode() != Mode::Map; i++) { tap(jump); wait(0.3f); }
@@ -100,6 +101,13 @@ int main(int argc, char** argv) {
         for (int i = 0; i < 80; i++) q.update(dt, none);
         q.draw(); save(dir, "31_over");
       }
+    }
+    {
+      Game q;
+      q.begin(1, Save());
+      q.setBattery(12);
+      for (int i = 0; i < 300; i++) q.update(dt, none);
+      q.draw(); save(dir, "50_title_low");
     }
     for (int m = 3; m <= kMissions; m += 3) {
       Save s;
@@ -132,6 +140,7 @@ int main(int argc, char** argv) {
           in.left = rnd(2); in.right = rnd(3) == 0; in.jump = rnd(4) == 0; in.roll = rnd(4) == 0;
           in.pause = rnd(30) == 0; in.back = rnd(30) == 0; in.key = keys[rnd(sizeof keys - 1)];
         }
+        if (i % 500 == 0) g.setBattery(rnd(102) - 1);
         g.update(dt, in);
         if (i % 6 == 0) g.draw();
         visits[(int)g.mode()]++;

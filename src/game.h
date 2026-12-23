@@ -68,6 +68,7 @@ class Game {
 
   // Sounds started since the last call, one bit per Sfx.
   uint32_t takeSounds() { uint32_t s = sounds_; sounds_ = 0; return s; }
+  void setBattery(int percent);  // -1 when unknown
   int tune() const;  // season to play music for, -1 for none
   bool chased() const { return mode_ == Mode::Play && mission_ >= 0 && kMissionList[mission_].rules & CHASE; }
 
@@ -125,6 +126,8 @@ class Game {
   void onKey(char k);
   bool volumeKey(char k);
   void drawVolume();
+  void drawBatteryIcon(int x, int y);
+  void drawBatteryWarning();
   void sfx(Sfx s) { sounds_ |= 1u << (int)s; }
   void enterMap();
   void stepMap(float dt, int dir, bool confirm);
@@ -157,6 +160,10 @@ class Game {
   uint32_t sounds_ = 0;
   float volumeShown_ = 0;  // seconds the volume panel stays up
   uint8_t unmuteTo_ = 2;
+  static constexpr int kLowBattery = 15, kEmptyBattery = 5;
+  int battery_ = -1;
+  int batteryStage_ = 0;    // 1 after the low warning, 2 after the last one
+  float batteryShown_ = 0;  // seconds the warning stays up
 
   static constexpr float kFade = 0.36f;
   Mode next_ = Mode::Title;

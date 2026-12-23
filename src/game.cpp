@@ -424,6 +424,7 @@ void Game::tick(float dt, const Input& in) {
   int dir = (in.right && !prev_.right) - (in.left && !prev_.left);
   time_ += dt;
   if (volumeShown_ > 0) volumeShown_ -= dt;
+  if (batteryShown_ > 0) batteryShown_ -= dt;
   if (fade_ > 0) {  // screens change at the darkest moment; keys wait until it clears
     bool before = fade_ > kFade / 2;
     fade_ -= dt;
@@ -879,6 +880,8 @@ void Game::drawHud() {
       if ((wantsJump(t.kind) || wantsRoll(t.kind)) && t.x > kHogX - 8 && t.x < 215 && (!next || t.x < next->x)) next = &t;
     if (next) textCenter(W / 2, 119, wantsJump(next->kind) ? "SPACE: JUMP" : "HOLD _: ROLL", kCream, kInk, 2);
   }
+  // A reminder that stays in the corner while the battery is low
+  if (battery_ >= 0 && battery_ <= kLowBattery && fmodf(time_, 1.4f) < 0.9f) drawBatteryIcon(W - 27, 119);
   if (paused_) {
     rect(0, 0, W, H, kInk, 0.5f);
     textCenter(W / 2, 28, "PAUSED", kCream, kInk, 4);
@@ -889,7 +892,7 @@ void Game::drawHud() {
 
 void Game::drawTitle() {
   const char* name = "HEDGEHOG";
-  int x = (W - textWidth(name, 4)) / 2, y = 22;
+  int x = (W - textWidth(name, 4)) / 2, y = 28;
   // Quills bristling from the lettering
   for (int i = 0; i < 27; i++) {
     float u = i / 26.0f * 2 - 1, bx = W / 2 + u * 90;
@@ -899,8 +902,13 @@ void Game::drawTitle() {
   }
   textLogo(x, y, name, 0xFFF3CF, 0xF2A24A, 0x35211C, 4);
 
-  if (fmodf(time_, 1.2f) < 0.85f) textCenter(W / 2 + 22, 72, "PRESS SPACE", 0xFFFFFF, kInk, 2);
+  if (fmodf(time_, 1.2f) < 0.85f) textCenter(W / 2 + 22, 74, "PRESS SPACE", 0xFFFFFF, kInk, 2);
   char s[24];
+  if (battery_ >= 0) {
+    snprintf(s, sizeof s, "%d%%", battery_);
+    textShadow(W - 30 - textWidth(s, 2), 2, s, battery_ <= kLowBattery ? 0xFF8A70 : kCream, kInk, 2);
+    drawBatteryIcon(W - 26, 3);
+  }
   switch ((int)(time_ / 2.6f) % (save_.name[0] ? 6 : 4)) {
     case 0: snprintf(s, sizeof s, "SPACE OR ^: JUMP"); break;
     case 1: snprintf(s, sizeof s, "HOLD _: ROLL UP"); break;
@@ -978,6 +986,7 @@ void Game::draw() {
     }
   }
   if (volumeShown_ > 0) drawVolume();
+  else if (batteryShown_ > 0) drawBatteryWarning();
   if (fade_ > 0) rect(0, 0, W, H, 0x120C18, 1 - fabsf(fade_ - kFade / 2) / (kFade / 2));
   P(7)
 }

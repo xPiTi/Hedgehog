@@ -31,5 +31,4 @@ class Synth {
   int season_ = -1;
   bool chase_ = false;
   int tick_ = 0, untilBeat_ = 0;
-  int streak_ = 0, sinceFood_ = 0;
 };

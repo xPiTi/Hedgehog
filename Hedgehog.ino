@@ -46,6 +46,8 @@ static Input readInput() {
   return in;
 }
 
+static int batteryMillivolts = 0;
+
 // One line every few seconds on USB serial: frame rate, slowest frame, state.
 static void report(uint32_t drawMicros, float dt) {
   static uint32_t frameCount = 0, worst = 0, since = millis();
@@ -53,9 +55,9 @@ static void report(uint32_t drawMicros, float dt) {
   if (drawMicros > worst) worst = drawMicros;
   uint32_t span = millis() - since;
   if (span < 3000) return;
-  Serial.printf("board=%d fps=%.1f worst_draw=%.1fms last_dt=%.1fms heap=%u mode=%d score=%d\n",
+  Serial.printf("board=%d fps=%.1f worst_draw=%.1fms last_dt=%.1fms heap=%u batt=%dmV/%d%% mode=%d score=%d\n",
                 (int)M5.getBoard(), frameCount * 1000.0f / span, worst / 1000.0f, dt * 1000,
-                (unsigned)ESP.getFreeHeap(), (int)game.mode(), game.score());
+                (unsigned)ESP.getFreeHeap(), batteryMillivolts, (int)M5Cardputer.Power.getBatteryLevel(), (int)game.mode(), game.score());
   frameCount = worst = 0;
   since = millis();
 }
@@ -137,6 +139,19 @@ static void updateSound() {
   if (xQueueSend(soundEvents, &e, 0)) last = e;
 }
 
+// Estimated from voltage, which sags and jitters, so it is averaged and read rarely.
+static void updateBattery() {
+  static float level = -1;
+  static uint32_t next = 0;
+  if ((int32_t)(millis() - next) < 0) return;
+  next = millis() + 2000;
+  batteryMillivolts = M5Cardputer.Power.getBatteryVoltage();
+  if (batteryMillivolts < 2500) return;  // no battery or no reading
+  float now = M5Cardputer.Power.getBatteryLevel();
+  level = level < 0 ? now : level + (now - level) * 0.15f;
+  game.setBattery((int)(level + 0.5f));
+}
+
 void setup() {
   Serial.begin(115200);
   Serial.setTxTimeoutMs(0);  // never stall the game when no PC is listening
@@ -195,6 +210,7 @@ void loop() {
     prefs.putBytes("stars", s.stars, sizeof s.stars);
     prefs.putUChar("volume", s.volume);
   }
+  updateBattery();
   updateSound();
   uint16_t* frame;
   xQueueReceive(freeFrames, &frame, portMAX_DELAY);

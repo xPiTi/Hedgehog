@@ -220,6 +220,40 @@ void Game::drawVolume() {
   }
 }
 
+// ---------------------------------------------------------------- battery
+
+void Game::setBattery(int percent) {
+  battery_ = percent > 100 ? 100 : percent;
+  if (battery_ < 0) return;
+  if (battery_ >= kLowBattery + 10) batteryStage_ = 0;  // charged again
+  int stage = battery_ <= kEmptyBattery ? 2 : battery_ <= kLowBattery ? 1 : 0;
+  if (stage > batteryStage_) {
+    batteryStage_ = stage;
+    batteryShown_ = 4;
+    sfx(Sfx::Nope);
+  }
+}
+
+void Game::drawBatteryIcon(int x, int y) {
+  bool low = battery_ <= kLowBattery;
+  roundRect(x - 1, y - 1, 23, 14, 3, kInk);
+  rect(x + 21, y + 3, 3, 6, kInk);
+  roundRect(x, y, 21, 12, 2, kCream);
+  rect(x + 20, y + 4, 3, 4, kCream);
+  rect(x + 2, y + 2, 17, 8, 0x3A3040);
+  int w = (battery_ * 17 + 50) / 100;
+  rect(x + 2, y + 2, w < 2 ? 2 : w, 8, low ? 0xF0483C : battery_ < 40 ? kGold : 0x6CCB4E);
+}
+
+void Game::drawBatteryWarning() {
+  const char* s = battery_ <= kEmptyBattery ? "Battery empty!" : "Battery low!";
+  int w = proseWidth(s, -1, 2) + 46, x = (W - w) / 2;
+  roundRect(x - 1, 27, w + 2, 28, 8, 0xF0483C);
+  roundRect(x, 28, w, 26, 7, kInk);
+  drawBatteryIcon(x + 9, 35);
+  prose(x + 38, 34, s, -1, kCream, 2);
+}
+
 void Game::onKey(char k) {
   if (volumeKey(k)) return;
   if (fade_ > 0) return;
