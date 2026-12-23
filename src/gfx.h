@@ -22,6 +22,7 @@ inline float clampf(float v, float lo, float hi) { return v < lo ? lo : v > hi ?
 // Alpha is 0..1 everywhere.
 void pixel(int x, int y, Col c, float a = 1);
 void rect(int x, int y, int w, int h, Col c, float a = 1);
+void column(int x, int y0, int y1, Col c);  // opaque, y1 exclusive
 void roundRect(int x, int y, int w, int h, int r, Col c, float a = 1);
 void vgrad(int y0, int y1, Col top, Col bottom);  // full width, dithered
 void circle(float cx, float cy, float r, Col c, float a = 1);
@@ -35,6 +36,7 @@ int textWidth(const char* s, int scale);
 void text(int x, int y, const char* s, Col c, int scale, float a = 1);
 void textShadow(int x, int y, const char* s, Col c, Col shadow, int scale);
 void textCenter(int cx, int y, const char* s, Col c, Col shadow, int scale);
+void textLogo(int x, int y, const char* s, Col top, Col bottom, Col outline, int scale);
 void textGrad(int x, int y, const char* s, Col top, Col bottom, int scale);
 
 }  // namespace gfx

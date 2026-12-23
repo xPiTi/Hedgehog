@@ -8,7 +8,7 @@
 #include "../src/game.h"
 #include "../src/gfx.h"
 
-static uint16_t guarded[gfx::W * (gfx::H + 2)];
+alignas(4) static uint16_t guarded[gfx::W * (gfx::H + 2)];
 static uint16_t* fb = guarded + gfx::W;  // a guard row on each side
 
 static void save(const char* dir, const char* name) {

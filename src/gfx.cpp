@@ -1,3 +1,7 @@
+// Arduino builds with -Os; this file is all inner loops, so ask for speed.
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC optimize("O3")
+#endif
 #include "gfx.h"
 
 #include <string.h>
@@ -7,6 +11,21 @@ namespace gfx {
 static uint16_t* fb;
 static float sinTab[257];
 
+// The ESP32-S3 FPU has no fast sqrt/floor instructions exposed through libm calls.
+static inline float fsqrt(float v) {
+  if (v <= 0) return 0;
+  union { float f; uint32_t i; } u = {v};
+  u.i = 0x5F3759DF - (u.i >> 1);
+  u.f *= 1.5f - 0.5f * v * u.f * u.f;
+  u.f *= 1.5f - 0.5f * v * u.f * u.f;
+  return v * u.f;
+}
+static inline int ifloor(float v) {
+  int i = (int)v;
+  return i - (v < i);
+}
+static inline int iceil(float v) { return -ifloor(-v); }
+
 void target(uint16_t* framebuffer) {
   fb = framebuffer;
   if (sinTab[64] == 0)
@@ -15,8 +34,7 @@ void target(uint16_t* framebuffer) {
 
 float fsin(float r) {
   float t = r * (256 / (2 * PI_F));
-  float f = floorf(t);
-  int i = (int)f & 255;
+  int f = ifloor(t), i = f & 255;
   return sinTab[i] + (sinTab[i + 1] - sinTab[i]) * (t - f);
 }
 
@@ -65,10 +83,10 @@ struct Box { int x0, y0, x1, y1; };
 static inline Box clip(float x0, float y0, float x1, float y1) {
   // Clamp as floats first so far off-screen values stay well-defined.
   Box b;
-  b.x0 = (int)clampf(floorf(x0), 0, W);
-  b.y0 = (int)clampf(floorf(y0), 0, H);
-  b.x1 = (int)clampf(ceilf(x1), -1, W - 1);
-  b.y1 = (int)clampf(ceilf(y1), -1, H - 1);
+  b.x0 = (int)clampf(x0, 0, W);
+  b.y0 = (int)clampf(y0, 0, H);
+  b.x1 = iceil(clampf(x1, -1, W - 1));
+  b.y1 = iceil(clampf(y1, -1, H - 1));
   return b;
 }
 
@@ -86,6 +104,13 @@ void rect(int x, int y, int w, int h, Col c, float a) {
   for (; y <= y1; y++) ink.span(fb + y * W, x, x1);
 }
 
+void column(int x, int y0, int y1, Col c) {
+  if (y0 < 0) y0 = 0;
+  if (y1 > H) y1 = H;
+  uint16_t v = to565(c);
+  for (uint16_t *p = fb + y0 * W + x, *e = fb + y1 * W; p < e; p += W) *p = v;
+}
+
 void roundRect(int x, int y, int w, int h, int r, Col c, float a) {
   Ink ink(c, a);
   float hx = w * 0.5f - r, hy = h * 0.5f - r, cx = x + w * 0.5f - 0.5f, cy = y + h * 0.5f - 0.5f;
@@ -93,7 +118,7 @@ void roundRect(int x, int y, int w, int h, int r, Col c, float a) {
   for (int py = b.y0; py <= b.y1; py++) {
     float dy = fabsf(py - cy) - hy;
     if (dy < 0) dy = 0;
-    float ext = hx + sqrtf(clampf(r * (float)r - dy * dy, 0, 1e6f));
+    float ext = hx + fsqrt(clampf(r * (float)r - dy * dy, 0, 1e6f));
     for (int px = b.x0; px <= b.x1; px++) {
       float cov = ext + 0.5f - fabsf(px - cx);
       if (cov > 0) ink.put(fb + py * W + px, cov > 1 ? 1 : cov);
@@ -121,31 +146,36 @@ void vgrad(int y0, int y1, Col top, Col bottom) {
       if (b > 65535) b = 65535;
       pat[i] = (uint16_t)((r >> 11) << 11 | (g >> 10) << 5 | b >> 11);
     }
-    uint16_t* p = fb + y * W;
-    for (int x = 0; x < W; x++) p[x] = pat[x & 3];
+    uint32_t a, b, *p = reinterpret_cast<uint32_t*>(fb + y * W);  // rows are 4-byte aligned
+    memcpy(&a, pat, 4);
+    memcpy(&b, pat + 2, 4);
+    for (int x = 0; x < W / 4; x++) {
+      *p++ = a;
+      *p++ = b;
+    }
   }
 }
 
 void circle(float cx, float cy, float r, Col c, float a) {
   Ink ink(c, a);
   Box b = clip(cx - r - 1, cy - r - 1, cx + r + 1, cy + r + 1);
-  float ro2 = (r + 0.5f) * (r + 0.5f), ri = r - 0.5f, ri2 = ri > 0 ? ri * ri : 0;
+  float ro2 = (r + 0.5f) * (r + 0.5f), slope = 1 / (r > 0.5f ? 2 * r : r + 0.5f), ri = r - 0.5f, ri2 = ri > 0 ? ri * ri : 0;
   for (int y = b.y0; y <= b.y1; y++) {
     float dy = y - cy, d2 = dy * dy;
     if (d2 >= ro2) continue;
     uint16_t* row = fb + y * W;
-    float xo = sqrtf(ro2 - d2);
-    float xi = d2 < ri2 ? sqrtf(ri2 - d2) : -1;
-    int l = (int)ceilf(clampf(cx - xo, 0, W)), e = (int)floorf(clampf(cx + xo, -1, W - 1));
+    float xo = fsqrt(ro2 - d2);
+    float xi = d2 < ri2 ? fsqrt(ri2 - d2) : -1;
+    int l = iceil(clampf(cx - xo, 0, W)), e = ifloor(clampf(cx + xo, -1, W - 1));
     int il = l, ie = l - 1;  // solid interior
     if (xi >= 0) {
-      il = (int)ceilf(clampf(cx - xi, 0, W));
-      ie = (int)floorf(clampf(cx + xi, -1, W - 1));
+      il = iceil(clampf(cx - xi, 0, W));
+      ie = ifloor(clampf(cx + xi, -1, W - 1));
       if (ie < il) { il = l; ie = l - 1; }
     }
     auto edge = [&](int from, int to) {
       for (int x = from; x <= to; x++) {
-        float dx = x - cx, cov = r + 0.5f - sqrtf(dx * dx + d2);
+        float dx = x - cx, cov = (ro2 - dx * dx - d2) * slope;  // ~ r + 0.5 - distance
         if (cov > 0) ink.put(row + x, cov > 1 ? 1 : cov);
       }
     };
@@ -158,25 +188,30 @@ void circle(float cx, float cy, float r, Col c, float a) {
 void ellipse(float cx, float cy, float rx, float ry, float ang, Col c, float a) {
   Ink ink(c, a);
   float ca = fcos(ang), sa = fsin(ang);
-  float ex = sqrtf(rx * rx * ca * ca + ry * ry * sa * sa);
-  float ey = sqrtf(rx * rx * sa * sa + ry * ry * ca * ca);
+  float ex = fsqrt(rx * rx * ca * ca + ry * ry * sa * sa);
+  float ey = fsqrt(rx * rx * sa * sa + ry * ry * ca * ca);
   Box b = clip(cx - ex - 1, cy - ey - 1, cx + ex + 1, cy + ey + 1);
   float ix = 1 / rx, iy = 1 / ry, m = rx < ry ? rx : ry;
-  for (int y = b.y0; y <= b.y1; y++)
-    for (int x = b.x0; x <= b.x1; x++) {
-      float dx = x - cx, dy = y - cy;
-      float u = (dx * ca + dy * sa) * ix, v = (dy * ca - dx * sa) * iy;
+  float in = m > 1 ? 1 - 0.75f / m : 0, inner = in * in;  // surely inside
+  float out = 1 + 0.75f / m, limit = out * out;
+  float ux = ca * ix, vx = -sa * iy;
+  for (int y = b.y0; y <= b.y1; y++) {
+    float dy = y - cy, dx = b.x0 - cx;
+    float u = (dx * ca + dy * sa) * ix, v = (dy * ca - dx * sa) * iy;
+    uint16_t* row = fb + y * W;
+    for (int x = b.x0; x <= b.x1; x++, u += ux, v += vx) {
       float q = u * u + v * v;
-      if (q > 4) continue;
+      if (q > limit) continue;
       float cov;
-      if (q < 0.25f) cov = 1;
+      if (q < inner) cov = 1;
       else {
-        float gu = u * ix, gv = v * iy, l = sqrtf(q);
-        cov = 0.5f - (l - 1) * l / sqrtf(gu * gu + gv * gv);
+        float gu = u * ix, gv = v * iy, l = fsqrt(q);
+        cov = 0.5f - (l - 1) * l / fsqrt(gu * gu + gv * gv);
         if (m < 0.5f) cov *= m * 2;
       }
-      if (cov > 0) ink.put(fb + y * W + x, cov > 1 ? 1 : cov);
+      if (cov > 0) ink.put(row + x, cov > 1 ? 1 : cov);
     }
+  }
 }
 
 void line(float x0, float y0, float x1, float y1, float r0, float r1, Col c, float a) {
@@ -191,7 +226,7 @@ void line(float x0, float y0, float x1, float y1, float r0, float r1, Col c, flo
       float ex = px - dx * t, ey = py - dy * t, r = r0 + (r1 - r0) * t + 0.5f;
       float d2 = ex * ex + ey * ey;
       if (d2 >= r * r) continue;
-      float cov = r - sqrtf(d2);
+      float cov = r - fsqrt(d2);
       ink.put(fb + y * W + x, cov > 1 ? 1 : cov);
     }
 }
@@ -205,37 +240,41 @@ void tri(float x0, float y0, float x1, float y1, float x2, float y2, Col c, floa
   float ex[3] = {x1 - x0, x2 - x1, x0 - x2}, ey[3] = {y1 - y0, y2 - y1, y0 - y2};
   float ox[3] = {x0, x1, x2}, oy[3] = {y0, y1, y2};
   for (int i = 0; i < 3; i++) {
-    float l = sqrtf(ex[i] * ex[i] + ey[i] * ey[i]);
+    float l = fsqrt(ex[i] * ex[i] + ey[i] * ey[i]);
     if (l < 1e-3f) return;
     ex[i] /= l;
     ey[i] /= l;
   }
   Box b = clip(fminf(x0, fminf(x1, x2)) - 1, fminf(y0, fminf(y1, y2)) - 1,
                fmaxf(x0, fmaxf(x1, x2)) + 1, fmaxf(y0, fmaxf(y1, y2)) + 1);
-  for (int y = b.y0; y <= b.y1; y++)
-    for (int x = b.x0; x <= b.x1; x++) {
-      float cov = 1;
-      for (int i = 0; i < 3 && cov > 0; i++) {
-        float d = ex[i] * (y - oy[i]) - ey[i] * (x - ox[i]) + 0.5f;
-        if (d < cov) cov = d;
-      }
-      if (cov > 0) ink.put(fb + y * W + x, cov);
+  for (int y = b.y0; y <= b.y1; y++) {
+    float d0 = ex[0] * (y - oy[0]) - ey[0] * (b.x0 - ox[0]) + 0.5f;
+    float d1 = ex[1] * (y - oy[1]) - ey[1] * (b.x0 - ox[1]) + 0.5f;
+    float d2 = ex[2] * (y - oy[2]) - ey[2] * (b.x0 - ox[2]) + 0.5f;
+    uint16_t* row = fb + y * W;
+    for (int x = b.x0; x <= b.x1; x++, d0 -= ey[0], d1 -= ey[1], d2 -= ey[2]) {
+      if (d0 <= 0 || d1 <= 0 || d2 <= 0) continue;
+      float cov = d0 < d1 ? d0 : d1;
+      if (d2 < cov) cov = d2;
+      ink.put(row + x, cov > 1 ? 1 : cov);
     }
+  }
 }
 
 void glow(float cx, float cy, float r, Col c, float a) {
   Ink ink(c, a);
   Box b = clip(cx - r, cy - r, cx + r, cy + r);
   float inv = 1 / (r * r);
-  for (int y = b.y0; y <= b.y1; y++)
+  for (int y = b.y0; y <= b.y1; y++) {
+    float dy = y - cy, base = 1 - dy * dy * inv;
+    uint16_t* row = fb + y * W;
+    // Dither: 5-bit alpha would otherwise show rings.
+    const float d[2] = {(y & 1) * 0.75f, (y & 1) ? 0.25f : 0.5f};
     for (int x = b.x0; x <= b.x1; x++) {
-      float dx = x - cx, dy = y - cy, q = 1 - (dx * dx + dy * dy) * inv;
-      if (q > 0) {
-        // Dither: 5-bit alpha would otherwise show rings.
-        float d = ((x ^ y) & 1) * 0.5f + (y & 1) * 0.25f;
-        blend(fb + y * W + x, ink.spread, (int)(q * q * ink.k + d));
-      }
+      float dx = x - cx, q = base - dx * dx * inv;
+      if (q > 0) blend(row + x, ink.spread, (int)(q * q * ink.k + d[x & 1]));
     }
+  }
 }
 
 // ---------------------------------------------------------------- text
@@ -288,22 +327,41 @@ static void doubleGlyph(Glyph& g) {
     }
 }
 
-static void drawText(int x, int y, const char* s, Col top, Col bottom, int scale, float a) {
+// Row bitmasks for every glyph at scales 1, 2 and 4, built on first use.
+static uint32_t* glyphRows(int index, int scale) {
+  static uint32_t cache[3][sizeof(kFont) / 5][28];
+  static bool ready[3][sizeof(kFont) / 5];
+  int level = scale >> 1;
+  uint32_t* rows = cache[level][index];
+  if (ready[level][index]) return rows;
   static Glyph g;
+  g.w = 5;
+  g.h = 7;
+  for (int r = 0; r < 7; r++)
+    for (int c = 0; c < 5; c++) g.px[r][c] = kFont[index][c] >> r & 1;
+  for (int k = scale; k > 1; k /= 2) doubleGlyph(g);
+  for (int r = 0; r < g.h; r++)
+    for (int c = 0; c < g.w; c++)
+      if (g.px[r][c]) rows[r] |= 1u << c;
+  ready[level][index] = true;
+  return rows;
+}
+
+static void drawText(int x, int y, const char* s, Col top, Col bottom, int scale, float a) {
+  const int h = 7 * scale;
+  Ink flat(top, a);
   for (; *s; s++, x += 6 * scale) {
     const char* f = strchr(kChars, *s);
     if (*s == ' ' || !f || x > W || x < -5 * scale) continue;
-    const uint8_t* bits = kFont[f - kChars];
-    g.w = 5;
-    g.h = 7;
-    for (int r = 0; r < 7; r++)
-      for (int c = 0; c < 5; c++) g.px[r][c] = bits[c] >> r & 1;
-    for (int k = scale; k > 1; k /= 2) doubleGlyph(g);
-    for (int r = 0; r < g.h; r++) {
-      if (y + r < 0 || y + r >= H) continue;
-      Ink ink(top == bottom ? top : mix(top, bottom, (float)r / g.h), a);
-      for (int c = 0; c < g.w; c++)
-        if (g.px[r][c] && (unsigned)(x + c) < (unsigned)W) ink.put(fb + (y + r) * W + x + c, 1);
+    const uint32_t* rows = glyphRows((int)(f - kChars), scale);
+    for (int r = 0; r < h; r++) {
+      if ((unsigned)(y + r) >= (unsigned)H) continue;
+      Ink ink = top == bottom ? flat : Ink(mix(top, bottom, (float)r / h), a);
+      uint16_t* row = fb + (y + r) * W;
+      for (uint32_t m = rows[r]; m; m &= m - 1) {
+        int px = x + __builtin_ctz(m);
+        if ((unsigned)px < (unsigned)W) ink.put(row + px, 1);
+      }
     }
   }
 }
@@ -314,19 +372,51 @@ void textGrad(int x, int y, const char* s, Col top, Col bottom, int scale) {
   drawText(x, y, s, top, bottom, scale, 1);
 }
 
-void textShadow(int x, int y, const char* s, Col c, Col sh, int scale) {
-  text(x + 1, y + 1, s, sh, scale);
-  if (scale > 1) {
-    text(x - 1, y, s, sh, scale);
-    text(x + 1, y, s, sh, scale);
-    text(x, y - 1, s, sh, scale);
-    text(x, y + 2, s, sh, scale);
+// Outline and glyph are merged per row as bitmasks, so each pixel is written once.
+static void outlined(int x, int y, const char* s, Col top, Col bottom, Col outline, int scale) {
+  const int h = 7 * scale, m = scale > 1 ? scale / 2 : 0;  // outline thickness
+  const uint16_t edge = to565(outline);
+  // Neighbouring outlines may overlap the previous letter, so all outlines go first.
+  for (int pass = 0; pass < 2; pass++) {
+    int gx = x;
+    for (const char* q = s; *q; q++, gx += 6 * scale) {
+      const char* f = strchr(kChars, *q);
+      if (*q == ' ' || !f) continue;
+      const uint32_t* rows = glyphRows((int)(f - kChars), scale);
+      for (int r = pass ? 0 : -m; r < (pass ? h : h + m + 1); r++) {
+        if ((unsigned)(y + r) >= (unsigned)H) continue;
+        uint32_t bits = 0;
+        uint16_t c = edge;
+        int ox = gx;
+        if (pass) {
+          bits = rows[r];
+          c = top == bottom ? to565(top) : to565(mix(top, bottom, (float)r / h));
+        } else {
+          for (int k = r - m - 1; k <= r + m; k++)  // one extra row below reads as a drop shadow
+            if (k >= 0 && k < h) bits |= rows[k];
+          uint32_t wide = bits;
+          for (int i = 1; i <= 2 * m; i++) wide |= bits << i;
+          bits = m ? wide : bits << 1;
+          ox -= m;
+        }
+        uint16_t* row = fb + (y + r) * W;
+        for (; bits; bits &= bits - 1) {
+          int px = ox + __builtin_ctz(bits);
+          if ((unsigned)px < (unsigned)W) row[px] = c;
+        }
+      }
+    }
   }
-  text(x, y, s, c, scale);
 }
+
+void textShadow(int x, int y, const char* s, Col c, Col sh, int scale) { outlined(x, y, s, c, c, sh, scale); }
 
 void textCenter(int cx, int y, const char* s, Col c, Col sh, int scale) {
   textShadow(cx - textWidth(s, scale) / 2, y, s, c, sh, scale);
+}
+
+void textLogo(int x, int y, const char* s, Col top, Col bottom, Col outline, int scale) {
+  outlined(x, y, s, top, bottom, outline, scale);
 }
 
 }  // namespace gfx

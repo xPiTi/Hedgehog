@@ -29,6 +29,8 @@ arduino-cli upload  --profile cardputer -p COM8
 ```
 
 Use your own port. If the upload does not start, hold G0 while plugging in USB, then retry.
+If the screen stays dark after flashing, the chip is still in download mode: press the reset
+button or power-cycle it. The serial port (115200) prints frame rate and state every 3 seconds.
 `arduino-cli` also ships inside Arduino IDE 2, under `resources/app/lib/backend/resources`.
 
 ## Layout

@@ -8,8 +8,7 @@
 
 static Game game;
 static Preferences prefs;
-static uint16_t* frames[2];  // one is sent by DMA while the other is drawn
-static int current = 0;
+static QueueHandle_t freeFrames, readyFrames;  // two framebuffers circulate between the cores
 static int savedBest = 0;
 static uint32_t lastMicros;
 
@@ -49,15 +48,21 @@ static void report(uint32_t drawMicros, float dt) {
   since = millis();
 }
 
-static void present() {
-  uint16_t* frame = frames[current];
-  // The panel wants big-endian pixels; swap two at a time.
-  uint32_t* p = reinterpret_cast<uint32_t*>(frame);
-  for (int i = 0; i < gfx::W * gfx::H / 2; i++) p[i] = (p[i] & 0x00FF00FF) << 8 | (p[i] >> 8 & 0x00FF00FF);
+// Runs on core 0: converts and sends finished frames while core 1 draws the next one.
+// After setup this task is the only code that touches the display.
+static void displayTask(void*) {
   auto& lcd = M5Cardputer.Display;
-  lcd.waitDMA();
-  lcd.pushImageDMA(0, 0, gfx::W, gfx::H, reinterpret_cast<lgfx::swap565_t*>(frame));
-  current ^= 1;
+  lcd.startWrite();
+  for (;;) {
+    uint16_t* frame;
+    xQueueReceive(readyFrames, &frame, portMAX_DELAY);
+    // The panel wants big-endian pixels; swap two at a time.
+    uint32_t* p = reinterpret_cast<uint32_t*>(frame);
+    for (int i = 0; i < gfx::W * gfx::H / 2; i++) p[i] = (p[i] & 0x00FF00FF) << 8 | (p[i] >> 8 & 0x00FF00FF);
+    lcd.pushImageDMA(0, 0, gfx::W, gfx::H, reinterpret_cast<lgfx::swap565_t*>(frame));
+    lcd.waitDMA();
+    xQueueSend(freeFrames, &frame, portMAX_DELAY);
+  }
 }
 
 void setup() {
@@ -67,19 +72,26 @@ void setup() {
   cfg.internal_spk = false;
   cfg.internal_mic = false;
   M5Cardputer.begin(cfg, true);
-  M5Cardputer.Display.setRotation(1);
+  // Which rotation is landscape depends on the board and M5GFX version.
+  for (int r : {0, 1}) {
+    M5Cardputer.Display.setRotation(r);
+    if (M5Cardputer.Display.width() > M5Cardputer.Display.height()) break;
+  }
   M5Cardputer.Display.setBrightness(140);
 
-  for (auto& f : frames) {
-    f = static_cast<uint16_t*>(heap_caps_malloc(gfx::W * gfx::H * 2, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
+  freeFrames = xQueueCreate(2, sizeof(uint16_t*));
+  readyFrames = xQueueCreate(2, sizeof(uint16_t*));
+  if (!freeFrames || !readyFrames) halt("Out of memory");
+  for (int i = 0; i < 2; i++) {
+    uint16_t* f = static_cast<uint16_t*>(heap_caps_malloc(gfx::W * gfx::H * 2, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
     if (!f) halt("Out of memory");
+    xQueueSend(freeFrames, &f, 0);
   }
   prefs.begin("hedgehog", false);
   savedBest = prefs.getInt("best", 0);
 
-  gfx::target(frames[0]);
   game.begin(esp_random(), savedBest);
-  M5Cardputer.Display.startWrite();  // keep the bus: nothing else shares it
+  if (xTaskCreatePinnedToCore(displayTask, "display", 4096, nullptr, 2, nullptr, 0) != pdPASS) halt("Out of memory");
   lastMicros = micros();
 }
 
@@ -93,10 +105,12 @@ void loop() {
     savedBest = game.best();
     prefs.putInt("best", savedBest);
   }
-  gfx::target(frames[current]);
+  uint16_t* frame;
+  xQueueReceive(freeFrames, &frame, portMAX_DELAY);
+  gfx::target(frame);
   uint32_t t0 = micros();
   game.draw();
   uint32_t drawTime = micros() - t0;
-  present();
+  xQueueSend(readyFrames, &frame, portMAX_DELAY);
   report(drawTime, dt);
 }

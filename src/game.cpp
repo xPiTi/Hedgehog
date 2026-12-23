@@ -6,13 +6,20 @@
 #include "art.h"
 
 using namespace gfx;
+#ifdef PROF
+#include <Arduino.h>
+uint32_t prof[10]; static uint32_t pt;
+#define P(i) {uint32_t n=micros(); prof[i]+=n-pt; pt=n;}
+#else
+#define P(i)
+#endif
 
 namespace {
 
 constexpr float kStep = 1.0f / 60;
 constexpr float kGravity = 900, kJump = 310;
 constexpr float kSeasonLength = 2600;  // px
-constexpr float kHogHalf = 7, kStandH = 19, kBallH = 13;
+constexpr float kHogHalf = 7, kHogFeet = 5, kStandH = 19, kBallH = 13;
 constexpr float kIvyBottom = Game::kGround - 17, kOwlY = Game::kGround - 25;
 constexpr Col kInk = 0x1E1420, kCream = 0xFFF4DC, kGold = 0xFFD24A;
 
@@ -27,12 +34,13 @@ uint32_t hash(int n) {
 }
 float hash01(int n, int salt) { return (hash(n * 7 + salt) & 1023) / 1023.0f; }
 
+// Deliberately smaller than the artwork: near misses should feel lucky, not unfair.
 struct HitBox { float half, h; };
 HitBox hitBox(Kind k) {
   switch (k) {
-    case Kind::Stump: return {7, 11};
-    case Kind::Rock: return {9, 9};
-    case Kind::Thistle: return {6, 15};
+    case Kind::Stump: return {6, 9};
+    case Kind::Rock: return {8, 7};
+    case Kind::Thistle: return {5, 12};
     default: return {0, 0};
   }
 }
@@ -270,12 +278,12 @@ void Game::collide() {
       default: {
         if (safe_ > 0) break;
         bool hit;
-        if (t.kind == Kind::Puddle) hit = grounded_ && ax < 14;
+        if (t.kind == Kind::Puddle) hit = grounded_ && ax < 11;
         else if (t.kind == Kind::Ivy) hit = ax < 8 + kHogHalf && y_ - h < kIvyBottom;
         else if (t.kind == Kind::Owl) hit = ax < 8 + kHogHalf && y_ - h < t.y + 8 && y_ > t.y - 6;
         else {
           HitBox b = hitBox(t.kind);
-          hit = ax < b.half + kHogHalf && y_ > kGround - b.h;
+          hit = ax < b.half + kHogFeet && y_ > kGround - b.h;
         }
         if (hit) {
           t.used = true;
@@ -307,7 +315,7 @@ void Game::step(float dt, const Input& in) {
       if (vy_ < 260) vy_ = 260;
     }
     float g = kGravity;
-    if (vy_ < 0 && !in.jump && vy_ > -kJump) g *= 2.2f;  // short hop on early release
+    if (vy_ < 0 && !in.jump && vy_ > -kJump) g *= 1.5f;  // lower hop on early release
     vy_ += g * dt;
     y_ += vy_ * dt;
     if (y_ >= kGround) {
@@ -505,11 +513,11 @@ void Game::drawHills() {
     pixel(x, y1, pal.far, 1 - (h1 - y1));
     int split = y1 + 9;
     if (split > y2) split = y2;
-    if (split > y1 + 1) rect(x, y1 + 1, 1, split - y1 - 1, pal.far);
-    if (y2 > split) rect(x, split, 1, y2 - split, mix(pal.far, far2, (float)(y2 - split) / 20));
+    column(x, y1 + 1, split, pal.far);
+    if (y2 > split) column(x, split, y2, mix(pal.far, far2, (float)(y2 - split) / 20));
     pixel(x, y2, ridge, 1 - (h2 - y2));
-    rect(x, y2 + 1, 1, 2, ridge);
-    rect(x, y2 + 3, 1, 111 - y2 - 3, pal.mid);
+    column(x, y2 + 1, y2 + 3, ridge);
+    column(x, y2 + 3, 111, pal.mid);
   }
   // Tiny firs on the middle hills
   int first = (int)floorf(o2 / 13);
@@ -743,10 +751,7 @@ void Game::drawTitle() {
     line(bx, y + 6, bx + u * 7, y - len, 3.4f, 0.4f, 0x35211C);
     line(bx, y + 4, bx + u * 6, y - len + 3, 1.3f, 0.3f, 0xC9976A);
   }
-  for (int dy = -2; dy <= 3; dy++)
-    for (int dx = -2; dx <= 2; dx++)
-      if (dx == -2 || dx == 2 || dy == -2 || dy == 3) text(x + dx, y + dy, name, 0x35211C, 4);
-  textGrad(x, y, name, 0xFFF3CF, 0xF2A24A, 4);
+  textLogo(x, y, name, 0xFFF3CF, 0xF2A24A, 0x35211C, 4);
 
   if (fmodf(time_, 1.2f) < 0.85f) textCenter(W / 2 + 22, 72, "PRESS SPACE", 0xFFFFFF, kInk, 2);
   char s[24];
@@ -782,20 +787,21 @@ void Game::drawOver() {
 }
 
 void Game::draw() {
-  updatePalette();
-  drawSky();
-  drawHills();
-  drawForest();
+  P(9) updatePalette(); P(8)
+  drawSky(); P(0)
+  drawHills(); P(1)
+  drawForest(); P(2)
   drawParticles(false);
-  drawGround();
+  drawGround(); P(3)
   for (auto& t : things_)
     if (t.kind != Kind::None && t.kind != Kind::Food && t.kind != Kind::Golden) drawThing(t);
   for (auto& t : things_)
     if (t.kind == Kind::Food || t.kind == Kind::Golden) drawThing(t);
-  drawHog();
+P(4)  drawHog(); P(5)
   drawParticles(true);
-  drawForeground();
+  drawForeground(); P(6)
   if (mode_ == Mode::Title) drawTitle();
   else if (mode_ == Mode::Play) drawHud();
   else drawOver();
+P(7)
 }
