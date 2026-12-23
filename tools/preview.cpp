@@ -117,6 +117,44 @@ int main(int argc, char** argv) {
         for (int i = 0; i < 300; i++) q.update(dt, none);
         q.draw(); snprintf(name, sizeof name, "8%c_border_%02d", done < 12 ? 'a' : 'b', at); save(dir, name);
       }
+    {
+      // Secret word and erasing
+      Save s;
+      snprintf(s.name, sizeof s.name, "Bramble");
+      s.stars[0] = 2; s.best = 321; s.volume = 3;
+      Game q;
+      q.begin(1, s);
+      auto pass = [&](float sec) { for (int i = 0; i < sec * 60; i++) q.update(dt, none); };
+      auto keys = [&](const char* k) {
+        for (; *k; k++) { Input in; in.key = *k; in.jump = *k == ' '; q.update(dt, in); q.update(dt, none); }
+      };
+      auto need = [&](bool ok, const char* what) { if (!ok) { printf("FAILED: %s\n", what); exit(1); } };
+      pass(0.5f); keys("glogloom"); pass(0.1f); q.draw(); save(dir, "90_unlocked");
+      keys(" "); pass(2.5f); q.draw(); save(dir, "91_map_unlocked");
+      Input right;
+      right.right = true;
+      keys(" "); pass(0.6f);
+      need(q.mode() == Mode::Ending, "unlocking opens the ending");
+      Input esc;
+      esc.back = true;
+      esc.key = '`';
+      q.update(dt, esc); pass(1);
+      need(q.mode() == Mode::Map, "escape leaves the ending");
+      keys("gloom"); pass(3);
+      need(q.save().stars[0] == 2 && !q.save().stars[1], "unlocking leaves progress alone");
+      for (int i = 0; i < 20; i++) { q.update(dt, right); q.update(dt, none); }
+      pass(5); q.draw(); save(dir, "92_map_locked");
+      q.update(dt, esc); pass(1);
+      need(q.mode() == Mode::Title, "back on the title");
+      q.takeDirty();
+      keys("r"); pass(0.2f); q.draw(); save(dir, "93_erase");
+      keys(" "); pass(0.6f);
+      need(q.mode() == Mode::Title && q.save().best == 321 && !q.takeDirty(), "space cancels erasing");
+      keys("r"); pass(3); keys("y"); pass(0.1f); q.draw(); save(dir, "94_erased");
+      need(q.takeDirty() && !q.save().best && !q.save().name[0] && !q.save().stars[0] && !q.save().volume, "erasing clears everything");
+      pass(1); keys(" "); pass(1);
+      need(q.mode() == Mode::Name, "a new game asks for a name");
+    }
     // Both endings, frame by frame: the free run trips, the chase gets caught
     for (int m : {-1, 5, 11}) {
       Game q;
@@ -181,7 +219,7 @@ int main(int argc, char** argv) {
   }
   if (argc >= 3 && !strcmp(argv[1], "fuzz")) {
     // Hammers random keys on every screen; run it with sanitizers on.
-    static const char keys[] = "abnmpswz-=0\b\n;.,/ ";
+    static const char keys[] = "abnmpswzrygloom-=0\b\n;.,/ ";
     unsigned r = (unsigned)atoi(argv[2]) * 2654435761u + 1;
     auto rnd = [&](int n) { r ^= r << 13; r ^= r >> 17; r ^= r << 5; return (int)(r % (unsigned)n); };
     int visits[8] = {};

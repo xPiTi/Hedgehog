@@ -14,6 +14,7 @@ progress map, plus an endless free run from the burrow.
 | Map | left / right arrows (`,` `/`), `Space` to go, `Esc` for the title |
 | Volume | `-` and `=` (plus), `0` to mute or unmute; not while typing a name |
 | Rename | `N` on the title screen |
+| Erase everything | `R` on the title screen, then `Y`; any other key cancels |
 
 ## Rules
 
@@ -27,6 +28,11 @@ progress map, plus an endless free run from the burrow.
 - The title shows the battery level. Warnings appear at 15% and 5%.
 - Sound starts muted, and the speaker stays switched off until you turn it up.
 - Name, stars, volume and best free-run score are kept in flash.
+
+## Testing
+
+Type `gloom` on the title screen or the map to open every mission and the ending. Type it again, or
+restart, to go back. Your own progress stays as it was, though stars you win meanwhile are kept.
 
 ## Changing the story
 

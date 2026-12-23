@@ -18,6 +18,7 @@ static float pathY(float w) {
 // ---------------------------------------------------------------- progress
 
 int Game::cleared() const {
+  if (unlocked_) return kMissions;
   int n = 0;
   while (n < kMissions && save_.stars[n]) n++;
   return n;
@@ -262,9 +263,64 @@ void Game::drawBatteryWarning() {
   prose(x + 38, 34, s, -1, kCream, 2);
 }
 
+// Forgets the name, stars, best score and volume. The caller stores the blank save.
+void Game::eraseAll() {
+  save_ = Save();
+  dirty_ = true;
+  draft_[0] = 0;
+  node_ = mission_ = -1;
+  advance_ = newBest_ = unlocked_ = false;
+  unmuteTo_ = 2;
+  notice("All erased");
+}
+
+// For testing: typing the word on the title or map opens every stop, typing it again closes them.
+// Real progress is not touched.
+void Game::cheatKey(char k) {
+  static const char word[] = "gloom";
+  cheatAt_ = k == word[cheatAt_] ? cheatAt_ + 1 : k == word[0];
+  if (word[cheatAt_]) return;
+  cheatAt_ = 0;
+  unlocked_ = !unlocked_;
+  if (node_ > cleared() + 1) node_ = cleared() + 1;
+  notice(unlocked_ ? "All unlocked" : "Locked again");
+  sfx(Sfx::Golden);
+}
+
+void Game::drawNotice() {
+  int w = proseWidth(notice_, -1, 2);
+  roundRect((W - w) / 2 - 12, 28, w + 24, 26, 7, kInk, 0.9f);
+  prose((W - w) / 2, 34, notice_, -1, kGold, 2);
+}
+
+void Game::drawEraseQuestion() {
+  rect(0, 0, W, H, kInk, 0.6f);
+  roundRect(12, 14, 216, 104, 9, kInk);
+  roundRect(14, 16, 212, 100, 8, kPaper);
+  roundRect(14, 16, 212, 24, 8, 0x8C1424);
+  rect(14, 30, 212, 10, 0x8C1424);
+  textCenter(W / 2, 21, "ERASE ALL?", 0xFFFFFF, 0x2A0408, 2);
+  const char* lines[] = {"Name, stars and", "scores will be lost."};
+  for (int i = 0; i < 2; i++) prose((W - proseWidth(lines[i], -1, 2)) / 2, 45 + i * 18, lines[i], -1, kBrown, 2);
+  textCenter(W / 2 - 52, 92, "Y: ERASE", 0xFF8A70, kInk, 2);
+  textCenter(W / 2 + 56, 92, "ESC: NO", kCream, kInk, 2);
+}
+
 void Game::onKey(char k) {
   if (volumeKey(k)) return;
   if (fade_ > 0) return;
+  if (erasing_) {  // only Y erases, any other key is a no
+    erasing_ = false;
+    quiet_ = 0.3f;
+    if (k == 'y') {
+      eraseAll();
+      sfx(Sfx::Bump);
+    } else {
+      sfx(Sfx::Click);
+    }
+    return;
+  }
+  if (mode_ == Mode::Title || mode_ == Mode::Map) cheatKey(k);
   if (mode_ == Mode::Name) {
     size_t n = strlen(draft_);
     bool letter = (k >= 'a' && k <= 'z') || (k >= 'A' && k <= 'Z');
@@ -284,6 +340,9 @@ void Game::onKey(char k) {
   } else if (mode_ == Mode::Title && k == 'n') {
     snprintf(draft_, sizeof draft_, "%s", save_.name);
     go(Mode::Name);
+  } else if (mode_ == Mode::Title && k == 'r') {
+    erasing_ = true;
+    sfx(Sfx::Nope);
   } else if (mode_ == Mode::Play && paused_ && k == 'm') {
     go(Mode::Map);
   }

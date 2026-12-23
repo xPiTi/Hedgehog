@@ -126,6 +126,11 @@ class Game {
   void tellGoal();
   void storyAdvance(bool skip);
   void onKey(char k);
+  void eraseAll();
+  void cheatKey(char k);
+  void notice(const char* s) { notice_ = s; noticeShown_ = 1.8f; }
+  void drawNotice();
+  void drawEraseQuestion();
   bool volumeKey(char k);
   void drawVolume();
   void drawBatteryIcon(int x, int y);
@@ -176,6 +181,13 @@ class Game {
   static constexpr float kFade = 0.36f;
   Mode next_ = Mode::Title;
   float fade_ = 0;
+
+  bool erasing_ = false;       // asking whether to erase everything
+  float quiet_ = 0;            // jump is ignored for a moment after answering
+  bool unlocked_ = false;      // testing: every stop is open; never saved
+  uint8_t cheatAt_ = 0;        // letters of the secret word typed so far
+  const char* notice_ = "";
+  float noticeShown_ = 0;
 
   int mission_ = -1;  // -1 is the free run
   int tally_ = 0;     // goal events so far

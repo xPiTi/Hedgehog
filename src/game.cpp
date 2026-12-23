@@ -453,6 +453,8 @@ void Game::tick(float dt, const Input& in) {
   time_ += dt;
   if (volumeShown_ > 0) volumeShown_ -= dt;
   if (batteryShown_ > 0) batteryShown_ -= dt;
+  if (noticeShown_ > 0) noticeShown_ -= dt;
+  if (quiet_ > 0) quiet_ -= dt;
   if (fade_ > 0) {  // screens change at the darkest moment; keys wait until it clears
     bool before = fade_ > kFade / 2;
     fade_ -= dt;
@@ -477,7 +479,7 @@ void Game::tick(float dt, const Input& in) {
   float want = 45;
   switch (mode_) {
     case Mode::Title:
-      if (jump) {
+      if (jump && !erasing_ && quiet_ <= 0) {
         sfx(Sfx::Click);
         if (save_.name[0]) go(Mode::Map);
         else {
@@ -975,13 +977,14 @@ void Game::drawTitle() {
     textShadow(W - 30 - textWidth(s, 2), 2, s, battery_ <= kLowBattery ? 0xFF8A70 : kCream, kInk, 2);
     drawBatteryIcon(W - 26, 3);
   }
-  switch ((int)(time_ / 2.6f) % (save_.name[0] ? 6 : 4)) {
+  switch ((int)(time_ / 2.6f) % (save_.name[0] ? 7 : 4)) {
     case 0: snprintf(s, sizeof s, "SPACE OR ^: JUMP"); break;
     case 1: snprintf(s, sizeof s, "HOLD _: ROLL UP"); break;
     case 2: snprintf(s, sizeof s, "CARRY FOOD = SAFE"); break;
     case 3: snprintf(s, sizeof s, "- +: SOUND"); break;
     case 4: snprintf(s, sizeof s, "HELLO, %s!", save_.name); break;
-    default: snprintf(s, sizeof s, "N: CHANGE NAME");
+    case 5: snprintf(s, sizeof s, "N: CHANGE NAME"); break;
+    default: snprintf(s, sizeof s, "R: ERASE ALL");
   }
   textCenter(W / 2, 119, s, kCream, kInk, 2);
 }
@@ -1105,7 +1108,9 @@ void Game::draw() {
         drawOver();
     }
   }
+  if (mode_ == Mode::Title && erasing_) drawEraseQuestion();
   if (volumeShown_ > 0) drawVolume();
+  else if (noticeShown_ > 0) drawNotice();
   else if (batteryShown_ > 0) drawBatteryWarning();
   if (fade_ > 0) rect(0, 0, W, H, 0x120C18, 1 - fabsf(fade_ - kFade / 2) / (kFade / 2));
   P(7)
