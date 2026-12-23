@@ -2,20 +2,32 @@
 #pragma once
 #include <stdint.h>
 
+#include "story.h"
+
 struct Input {
   bool jump = false;   // held
   bool roll = false;   // held
   bool pause = false;  // held
+  bool left = false, right = false, back = false;  // held, menus
+  char key = 0;  // key that went down since the last call: a letter, '\b' or '\n'
 };
 
-enum class Mode : uint8_t { Title, Play, Over };
+enum class Mode : uint8_t { Title, Name, Story, Map, Play, Won, Over };
+
+// What survives a power cycle.
+struct Save {
+  int best = 0;                   // free run score
+  char name[10] = "";             // empty until chosen
+  uint8_t stars[kMissions] = {};  // 0 = not finished
+};
 
 // Things the world scrolls past.
 enum class Kind : uint8_t {
   None, Stump, Rock, Thistle, Puddle,  // jump over
   Ivy, Owl,                            // roll under
   Leaves, Toadstool,                   // roll through / bounce on for bonuses
-  Food, Golden
+  Food, Golden,
+  Post  // end of the road
 };
 
 struct Thing {
@@ -44,12 +56,13 @@ class Game {
   static constexpr float kHogX = 54;
   static constexpr int kMaxCarry = 5;
 
-  void begin(uint32_t seed, int best);
+  void begin(uint32_t seed, const Save& save);
+  bool takeDirty() { bool d = dirty_; dirty_ = false; return d; }  // true when save() should be stored
+  const Save& save() const { return save_; }
   void update(float dt, const Input& in);
   void draw();
 
   int score() const { return (int)score_; }
-  int best() const { return best_; }
   Mode mode() const { return mode_; }
 
   // Read-only peeks used by the desktop autoplayer.
@@ -59,6 +72,7 @@ class Game {
   float time() const { return time_; }
   bool airborne() const { return !grounded_; }
   int bumps() const { return bumps_; }
+  void debugMission(int m);  // jump straight into a mission
 
  private:
   static constexpr int kParticles = 72;
@@ -67,7 +81,12 @@ class Game {
   float rnd(float a, float b) { return a + (b - a) * rnd(); }
   int irnd(int n) { return (int)(rnd() * n) % n; }
 
+  // game.cpp
   void start();
+  void resetHog();
+  void tick(float dt, const Input& in);
+  void go(Mode m) { if (fade_ <= 0) { next_ = m; fade_ = kFade; } }
+  void enter(Mode m);
   void hurt(Kind by);
   void step(float dt, const Input& in);
   void spawn();
@@ -80,6 +99,28 @@ class Game {
   void award(int points);
   void ambient(float dt);
   void moveParticles(float dt);
+
+  void showPopup(const char* s);
+
+  // campaign.cpp
+  int cleared() const;
+  int chapterSeason() const;
+  int goalTarget() const;
+  int goalNow() const;
+  void progress(Goal g);
+  void checkGoal();
+  void tell(const char* speaker, const char* text, Mode next);
+  void briefMission();
+  void tellGoal();
+  void storyAdvance(bool skip);
+  void onKey(char k);
+  void enterMap();
+  void stepMap(float dt, int dir, bool confirm);
+  void drawStory();
+  void drawName();
+  void drawMap();
+  void drawGoalHud();
+  void drawWon();
 
   void updatePalette();
   void drawSky();
@@ -98,9 +139,35 @@ class Game {
   bool paused_ = false;
   Input prev_;
   uint32_t rng_ = 1;
-  int best_ = 0;
+  Save save_;
+  bool dirty_ = false;
   bool newBest_ = false;
 
+  static constexpr float kFade = 0.36f;
+  Mode next_ = Mode::Title;
+  float fade_ = 0;
+
+  int mission_ = -1;  // -1 is the free run
+  int tally_ = 0;     // goal events so far
+  int stars_ = 0;
+  bool postUp_ = false;
+  float gap_ = 3, gloomX_ = -40;  // how far behind the Gloom is
+
+  char story_[640] = "";
+  const char* page_ = story_;
+  const char* speaker_ = "";
+  float pageTime_ = 0;
+  Mode storyNext_ = Mode::Map;
+  bool goalPage_ = false;  // the mission goal follows this text
+  char draft_[9] = "";     // name being typed
+
+  int node_ = -1;     // selected stop on the map
+  float mapPos_ = 0;  // where the hedgehog is, in stops
+  bool advance_ = false;
+  float nope_ = 0;
+
+  float acc_ = 0;
+  float sunY_ = 58;
   float time_ = 0;      // since boot, drives idle animation
   float modeTime_ = 0;  // since the current mode began
   float dist_ = 0;      // px scrolled in total

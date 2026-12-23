@@ -9,7 +9,6 @@
 static Game game;
 static Preferences prefs;
 static QueueHandle_t freeFrames, readyFrames;  // two framebuffers circulate between the cores
-static int savedBest = 0;
 static uint32_t lastMicros;
 
 static void halt(const char* why) {
@@ -22,15 +21,28 @@ static Input readInput() {
   M5Cardputer.update();
   Input in;
   in.jump = M5Cardputer.BtnA.isPressed();
+  static uint64_t held = 0;
+  uint64_t down = 0;
   // Raw positions, so Shift, Fn or Caps never change what a key does.
   for (auto& pos : M5Cardputer.Keyboard.keyList()) {
     switch (M5Cardputer.Keyboard.getKeyValue(pos).value_first) {
       case ' ': case ';': case 'w': case KEY_ENTER: in.jump = true; break;
       case '.': case 's': case 'z': in.roll = true; break;
-      case 'p': case '`': in.pause = true; break;
+      case ',': case 'a': in.left = true; break;
+      case '/': case 'd': in.right = true; break;
+      case 'p': in.pause = true; break;
+      case '`': in.pause = in.back = true; break;
       default: break;
     }
+    // Typing: report each key once, when it goes down.
+    uint64_t bit = 1ULL << (pos.y * 14 + pos.x);
+    down |= bit;
+    if (!(held & bit)) {
+      char k = M5Cardputer.Keyboard.getKeyValue(pos).value_first;
+      in.key = k == KEY_BACKSPACE ? '\b' : k == KEY_ENTER ? '\n' : k;
+    }
   }
+  held = down;
   return in;
 }
 
@@ -88,9 +100,12 @@ void setup() {
     xQueueSend(freeFrames, &f, 0);
   }
   prefs.begin("hedgehog", false);
-  savedBest = prefs.getInt("best", 0);
+  Save save;
+  save.best = prefs.getInt("best", 0);
+  prefs.getString("name", save.name, sizeof save.name);
+  prefs.getBytes("stars", save.stars, sizeof save.stars);
 
-  game.begin(esp_random(), savedBest);
+  game.begin(esp_random(), save);
   if (xTaskCreatePinnedToCore(displayTask, "display", 4096, nullptr, 2, nullptr, 0) != pdPASS) halt("Out of memory");
   lastMicros = micros();
 }
@@ -101,9 +116,11 @@ void loop() {
   lastMicros = now;
 
   game.update(dt, readInput());
-  if (game.best() != savedBest) {
-    savedBest = game.best();
-    prefs.putInt("best", savedBest);
+  if (game.takeDirty()) {
+    const Save& s = game.save();
+    prefs.putInt("best", s.best);
+    prefs.putString("name", s.name);
+    prefs.putBytes("stars", s.stars, sizeof s.stars);
   }
   uint16_t* frame;
   xQueueReceive(freeFrames, &frame, portMAX_DELAY);

@@ -334,4 +334,55 @@ void toadstool(float x, float y, float q) {
   ellipse(x + 6.4f, y - h - 0.6f, 1.6f, 1.2f, 0.3f, 0xFFFFFF);
 }
 
+void lanternPost(float x, float y, float time) {
+  line(x, y + 2, x, y - 34, 2.4f, 2.2f, 0x33211C);
+  line(x, y + 1, x, y - 33, 1.3f, 1.1f, 0x8A5A3C);
+  line(x, y - 33, x + 11, y - 35, 1.8f, 1.4f, 0x33211C);
+  float s = fsin(time * 2.4f) * 1.2f;
+  line(x + 10, y - 34, x + 10 + s, y - 28, 0.6f, 0.6f, 0x33211C);
+  glow(x + 10 + s, y - 23, 24, 0xFFD070, 0.8f);
+  roundRect((int)(x + 5 + s), (int)y - 29, 11, 13, 3, 0x33211C);
+  roundRect((int)(x + 7 + s), (int)y - 27, 7, 9, 2, 0xFFD24A);
+  circle(x + 10 + s, y - 22.5f, 2, 0xFFFFE8);
+}
+
+void ember(float x, float y, float r, int season, float time) {
+  static const Col outer[4] = {0xE8501E, 0x3F8FE8, 0xE8559A, 0xF0A010}, inner[4] = {0xFFD060, 0xD4F2FF, 0xFFE0EE, 0xFFF8B0};
+  float f = fsin(time * 7) * 0.12f + 1;
+  glow(x, y, r * 2.6f, outer[season], 0.7f);
+  tri(x - r * 0.85f, y - r * 0.2f, x + r * 0.85f, y - r * 0.2f, x + fsin(time * 5) * r * 0.25f, y - r * 1.9f * f, outer[season]);
+  circle(x, y + r * 0.1f, r, outer[season]);
+  circle(x, y + r * 0.3f, r * 0.55f, inner[season]);
+}
+
+void star(float x, float y, float r, Col c) {
+  // Five arms whose bases overlap in the middle, so there are no seams.
+  const float w = r * 0.42f;
+  for (int i = 0; i < 5; i++) {
+    float a = i * 2 * PI_F / 5, u = fsin(a), v = -fcos(a);
+    tri(x + u * r, y + v * r, x - v * w, y + u * w, x + v * w, y - u * w, c);
+  }
+}
+
+void gloom(float x, float y, float time, bool eyesOnly) {
+  if (!eyesOnly) {
+    for (int i = 0; i < 9; i++) {
+      float a = i * 0.7f + time * (i & 1 ? 0.9f : -0.7f);
+      circle(x + fcos(a) * 13 - 4, y - 19 + fsin(a) * 11, 10 + fsin(time * 3 + i) * 2, 0x2A1E46, 0.75f);
+    }
+    for (int i = 0; i < 4; i++) line(x - 6, y - 14 + i * 4, x - 26 - fsin(time * 5 + i) * 6, y - 22 + i * 7, 5, 0.5f, 0x2A1E46, 0.7f);
+    circle(x, y - 19, 15, 0x17102C);
+    circle(x - 3, y - 9, 11, 0x17102C);
+  }
+  bool blink = fsin(time * 1.3f) > 0.98f;
+  for (int i = 0; i < 2; i++) {
+    float ex = x + 1 + i * 9.0f;
+    if (blink) line(ex - 2, y - 20, ex + 2, y - 20, 0.6f, 0.6f, 0xE8E0FF);
+    else {
+      ellipse(ex, y - 20, 2.9f, 4, 0, 0xF2ECFF);
+      circle(ex + 1.1f, y - 19.4f, 1.6f, 0x17102C);
+    }
+  }
+}
+
 }  // namespace art

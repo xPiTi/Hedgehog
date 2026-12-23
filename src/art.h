@@ -36,5 +36,9 @@ void ivy(float x, float bottom, const Palette& p, float time);
 void owl(float x, float y, float time);
 void leafPile(float x, float y, const Palette& p);
 void toadstool(float x, float y, float squash);
+void lanternPost(float x, float y, float time);
+void ember(float x, float y, float r, int season, float time);
+void star(float x, float y, float r, gfx::Col c);
+void gloom(float x, float y, float time, bool eyesOnly);
 
 }  // namespace art

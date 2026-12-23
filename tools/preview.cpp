@@ -1,6 +1,7 @@
 // Desktop harness: an autoplayer runs the real game code and writes frames as PPM.
 //   preview shots <dir>            scripted screenshots of every screen and season
-//   preview soak <first> <count>   play <count> seeded runs, print statistics
+//   preview soak <first> <count>   play <count> seeded free runs, print statistics
+//   preview missions <seeds>       play every mission <seeds> times, fail if one cannot be finished
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -36,6 +37,9 @@ static Input autoplay(const Game& g) {
         if (d > 0 && d < v * 0.34f && !g.airborne()) in.jump = true;
         if (d > -10 && d < v * 0.34f && g.airborne()) in.jump = true;
         break;
+      case Kind::Toadstool:  // land on it
+        if (d > 0 && d < v * 0.63f) in.jump = true;
+        break;
       case Kind::Ivy: case Kind::Owl: case Kind::Leaves:
         if (d > -22 && d < 34) in.roll = true;
         break;
@@ -51,41 +55,93 @@ int main(int argc, char** argv) {
   Input none, jump;
   jump.jump = true;
   if (argc >= 3 && !strcmp(argv[1], "shots")) {
+    // Walks through every screen the way a player would.
     const char* dir = argv[2];
     Game g;
-    g.begin(argc > 3 ? atoi(argv[3]) : 7, 1234);
-    g.draw();
-    for (int i = 0; i < 90; i++) g.update(dt, none);
-    g.draw();
-    save(dir, "00_title");
-    g.update(dt, jump);
+    g.begin(argc > 3 ? atoi(argv[3]) : 7, Save());
+    auto wait = [&](float s) { for (int i = 0; i < (int)(s * 60); i++) g.update(dt, none); };
+    auto snap = [&](const char* name) { g.draw(); save(dir, name); };
+    auto tap = [&](Input in) { g.update(dt, in); g.update(dt, none); };
+    auto type = [&](const char* s) { for (; *s; s++) { Input k; k.key = *s; tap(k); } };
+    wait(1.5f); snap("00_title");
+    tap(jump); wait(0.5f); snap("01_name_empty");
+    type("bramblex\b"); snap("02_name");
+    type("\n"); wait(1); snap("03_story_typing"); wait(3); snap("04_story");
+    for (int i = 0; i < 40 && g.mode() != Mode::Map; i++) { tap(jump); wait(0.3f); }
+    wait(1); snap("05_map_start");
+    tap(jump); wait(5); snap("06_brief");
+    tap(jump); wait(3); snap("07_brief2");
+    tap(jump); wait(3); snap("07_goal");
+    for (int i = 0; i < 9 && g.mode() != Mode::Play; i++) { tap(jump); wait(0.3f); }
+    auto play = [&](float until) {
+      for (int i = 0; i < 60 * until && g.mode() == Mode::Play; i++) g.update(dt, autoplay(g));
+    };
+    play(6); snap("08_play");
+    play(200); wait(0.4f); snap("09_hooray"); wait(2.2f); snap("10_won");
+    tap(jump); wait(4); snap("11_thanks");
+    for (int i = 0; i < 40 && g.mode() != Mode::Map; i++) { tap(jump); wait(0.3f); }
+    wait(0.35f); snap("12_map_rolling"); wait(1.5f); snap("13_map_next");
+    // Mission looks and later map states
     char name[32];
-    int n = 1;
-    for (int i = 0; i < 60 * 130 && g.mode() == Mode::Play; i++) {
-      g.update(dt, autoplay(g));
-      if (i % 10 == 9) g.draw();
-      if (i % 340 == 339) { snprintf(name, sizeof name, "%02d_play", n++); save(dir, name); }
+    for (int m = 1; m < kMissions; m++) {
+      Save s;
+      snprintf(s.name, sizeof s.name, "Bramble");
+      for (int i = 0; i < m; i++) s.stars[i] = (uint8_t)(1 + i % 3);
+      Game q;
+      q.begin(m, s);
+      q.debugMission(m);
+      for (int i = 0; i < 60 * 9; i++) q.update(dt, autoplay(q));
+      q.draw(); snprintf(name, sizeof name, "2%c_mission", 'a' + m); save(dir, name);
+      if (m == 11) {
+        for (int i = 0; i < 60 * 60 && q.mode() == Mode::Play; i++) { q.update(dt, none); if (i == 200) { q.draw(); save(dir, "30_chase"); } }
+        for (int i = 0; i < 80; i++) q.update(dt, none);
+        q.draw(); save(dir, "31_over");
+      }
     }
-    Input p;
-    p.pause = true;
-    g.update(dt, p); g.draw(); save(dir, "90_pause");
-    g.update(dt, none); g.update(dt, jump);
-    for (int i = 0; i < 60 * 60 && g.mode() != Mode::Over; i++) g.update(dt, none);
-    for (int i = 0; i < 80; i++) g.update(dt, none);
-    g.draw();
-    save(dir, "91_over");
-    printf("score %d\n", g.score());
+    for (int m = 3; m <= kMissions; m += 3) {
+      Save s;
+      snprintf(s.name, sizeof s.name, "Bramble");
+      for (int i = 0; i < m; i++) s.stars[i] = (uint8_t)(1 + i % 3);
+      Game q;
+      q.begin(m, s);
+      q.update(dt, none); q.update(dt, jump);
+      for (int i = 0; i < 90; i++) q.update(dt, none);
+      q.draw(); snprintf(name, sizeof name, "4%d_map", m / 3); save(dir, name);
+    }
     return 0;
+  }
+  if (argc >= 3 && !strcmp(argv[1], "missions")) {
+    int bad = 0;
+    for (int m = 0; m < kMissions; m++) {
+      int won = 0, clean = 0, seeds = atoi(argv[2]);
+      float longest = 0, total = 0;
+      for (int s = 0; s < seeds; s++) {
+        Game g;
+        g.begin(s * 7919 + 1, Save());
+        g.debugMission(m);
+        g.update(dt, none);
+        int i = 0;
+        for (; i < 60 * 240 && g.mode() == Mode::Play; i++) {
+          g.update(dt, autoplay(g));
+          if (i % 30 == 0) g.draw();
+        }
+        won += g.mode() == Mode::Won;
+        clean += g.bumps() == 0;
+        total += i / 60.0f;
+        if (i / 60.0f > longest) longest = i / 60.0f;
+      }
+      printf("%2d %-16s won %d/%d, %d without bumps, average %.0fs, longest %.0fs\n", m + 1, kMissionList[m].title, won, seeds, clean, total / seeds, longest);
+      bad += won != seeds;
+    }
+    return bad != 0;
   }
   if (argc >= 4 && !strcmp(argv[1], "soak")) {
     int first = atoi(argv[2]), count = atoi(argv[3]);
     const int limit = 60 * 180;
     for (int s = first; s < first + count; s++) {
       Game g;
-      g.begin(s * 7919 + 1, 0);
-      g.draw();
-      g.update(dt, none);
-      g.update(dt, jump);
+      g.begin(s * 7919 + 1, Save());
+      g.debugMission(-1);
       g.update(dt, none);
       int i = 0;
       for (; i < limit && g.mode() == Mode::Play; i++) {

@@ -37,6 +37,12 @@ void text(int x, int y, const char* s, Col c, int scale, float a = 1);
 void textShadow(int x, int y, const char* s, Col c, Col shadow, int scale);
 void textCenter(int cx, int y, const char* s, Col c, Col shadow, int scale);
 void textLogo(int x, int y, const char* s, Col top, Col bottom, Col outline, int scale);
+// Proportional text for longer passages. n is a letter count, -1 for all.
+int proseWidth(const char* s, int n, int scale);
+void prose(int x, int y, const char* s, int n, Col c, int scale);
 void textGrad(int x, int y, const char* s, Col top, Col bottom, int scale);
+
+// Darkens everything outside a pool of light.
+void lantern(float cx, float cy, float inner, float outer, Col dark, float a);
 
 }  // namespace gfx
