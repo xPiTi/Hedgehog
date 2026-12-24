@@ -147,6 +147,11 @@ build/preview soak 0 10
 build/preview shots build && python tools/sheet.py build build/sheet.png
 ```
 
+## Credits
+
+Made by [xPiTi](https://github.com/xPiTi) and [Claude](https://claude.com/claude-code). This is a
+vibe-coded project: the code was written with AI help, then played and tested on a real Cardputer-Adv.
+
 ## License
 
 [MIT](LICENSE)
