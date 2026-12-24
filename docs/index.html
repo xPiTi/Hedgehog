@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Install Hedgehog on your Cardputer-Adv</title>
+<meta name="description" content="A forest runner with a story for the M5Stack Cardputer-Adv. Install it straight from your browser.">
+<meta property="og:title" content="Hedgehog for Cardputer-Adv">
+<meta property="og:image" content="https://xpiti.github.io/Hedgehog/images/title.png">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🦔</text></svg>">
+<script type="module" src="https://unpkg.com/esp-web-tools@10.5.2/dist/web/install-button.js?module"></script>
+<style>
+  :root { --ink: #3a2320; --paper: #fff2d5; --accent: #b3480f; --line: #3a232033; color-scheme: light; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--paper); color: var(--ink); font: 1.0625rem/1.6 system-ui, sans-serif; }
+  main { max-width: 42rem; margin: 0 auto; padding: 2rem 1.25rem 4rem; }
+  .screen { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; border: 6px solid var(--ink); border-radius: 14px; image-rendering: pixelated; }
+  h1 { font-size: 2.25rem; line-height: 1.15; margin: 1.75rem 0 .5rem; }
+  h2 { font-size: 1.25rem; margin: 2.5rem 0 .5rem; }
+  p { margin: .5rem 0 1rem; }
+  ol, ul { padding-left: 1.4rem; }
+  li { margin: .45rem 0; }
+  a { color: var(--accent); }
+  kbd { border: 1px solid var(--line); border-bottom-width: 3px; border-radius: 5px; padding: 0 .4em; font: .9em ui-monospace, monospace; background: #fff; }
+  button { background: var(--accent); color: #fff; border: 0; border-radius: 10px; padding: .85rem 1.75rem; font: 700 1.125rem/1.2 system-ui, sans-serif; cursor: pointer; }
+  button:hover { background: #8f380a; }
+  button:focus-visible, a:focus-visible { outline: 3px solid var(--ink); outline-offset: 3px; }
+  esp-web-install-button { display: block; margin: 1.5rem 0; }
+  .note { border: 2px solid var(--accent); border-radius: 10px; padding: .75rem 1rem; }
+</style>
+</head>
+<body>
+<main>
+  <img class="screen" src="images/gameplay.webp" width="480" height="270" alt="A hedgehog running and jumping through autumn, winter, spring and a dark summer night">
+  <h1>Install Hedgehog</h1>
+  <p>For the M5Stack Cardputer-Adv. It takes about a minute, and there is nothing to download.</p>
+
+  <ol>
+    <li>Switch the Cardputer on and connect it to this computer with a USB-C <strong>data</strong> cable.</li>
+    <li>Press Install, then pick the port called <strong>USB JTAG/serial debug unit</strong>.</li>
+    <li>Follow the steps and wait for it to finish. The game starts by itself.</li>
+  </ol>
+
+  <esp-web-install-button manifest="manifest.json">
+    <button slot="activate">Install</button>
+    <div class="note" slot="unsupported">This browser cannot talk to USB devices. Open this page in Chrome or Edge on a computer. In Brave, first turn on the Web Serial API in <code>brave://flags</code>.</div>
+    <div class="note" slot="not-allowed">Installing only works over a secure (https) connection.</div>
+  </esp-web-install-button>
+  <noscript><p class="note">The installer needs JavaScript.</p></noscript>
+
+  <p>This replaces the firmware that is on the device now. <strong>Updating Hedgehog?</strong> Leave “Erase device” unticked to keep your hedgehog's name, stars and best score.</p>
+
+  <h2>If something goes wrong</h2>
+  <ul>
+    <li><strong>No port in the list:</strong> try another cable, as many only charge.</li>
+    <li><strong>It will not connect:</strong> unplug it, hold <kbd>G0</kbd> while plugging it back in, let go and try again.</li>
+    <li><strong>The screen stays dark afterwards:</strong> press the reset button, or switch the device off and on.</li>
+    <li><strong>There is no sound:</strong> the game starts muted. Press <kbd>=</kbd> to turn it up.</li>
+  </ul>
+
+  <h2>Other ways to install</h2>
+  <p>Download <a href="firmware/hedgehog.bin" download>hedgehog.bin</a> and write it to address <code>0x0</code> with any ESP32 flashing tool, or <a href="https://github.com/xPiTi/Hedgehog#build-it-yourself">build it from source</a>.</p>
+</main>
+</body>
+</html>

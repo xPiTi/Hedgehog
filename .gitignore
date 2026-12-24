@@ -4,3 +4,4 @@ build/
 *.pdb
 __pycache__/
 .vscode/
+.DS_Store
